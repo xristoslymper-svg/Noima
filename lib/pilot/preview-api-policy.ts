@@ -17,7 +17,7 @@ export function previewApiAllowed(env:Env,pathname:string,method:string,action?:
   if(verb==='GET')return true;
   return verb==='POST'&&typeof action==='string'&&['google','login','logout'].includes(action);
  }
- if(pathname==='/api/patients/demo/visit')return verb==='GET';
+ if(pathname==='/api/patients/demo/visit'||pathname==='/api/overview')return verb==='GET';
  if(pathname==='/api/patients/demo/runtime')return verb==='GET'||verb==='POST';
  if(pathname==='/api/patients/demo/custom-section')return verb==='POST';
  return false;

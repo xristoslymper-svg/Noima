@@ -23,7 +23,7 @@ test('η σύνδεση και αποσύνδεση δεν επιτρέπουν 
  for(const action of [undefined,null,[],{},'signup','join','redeem','reset','restore','invite_create','invite_list','invite_revoke','feedback','login '])assert.equal(previewApiAllowed(env,'/api/pilot','POST',action),false);
 });
 test('οι διαδρομές που παρακάμπτουν το withPilot μπλοκάρονται επίσης',()=>{
- for(const path of ['/api/locale','/api/auth/password','/api/presence/public','/api/presence/google/callback','/api/mailbox/callback','/api/mailbox/send','/api/overview','/api/clinical/summary/backfill','/api/transcribe','/api/intake/public'])
+ for(const path of ['/api/locale','/api/auth/password','/api/presence/public','/api/presence/google/callback','/api/mailbox/callback','/api/mailbox/send','/api/clinical/summary/backfill','/api/transcribe','/api/intake/public'])
  for(const method of ['GET','POST'])assert.equal(previewApiAllowed(env,path,method),false);
 });
 
@@ -31,4 +31,9 @@ test('οι διαδρομές που παρακάμπτουν το withPilot μ�
 test('ο προέλεγχος επίσκεψης επιτρέπει μόνο ανάγνωση στην απομονωμένη βάση',()=>{
  assert.equal(previewApiAllowed(env,'/api/patients/demo/visit','GET'),true);
  for(const method of ['POST','PUT','PATCH','DELETE'])assert.equal(previewApiAllowed(env,'/api/patients/demo/visit',method),false);
+});
+
+test('η επισκόπηση διαβάζει μόνο από την απομονωμένη βάση και δεν επιτρέπει μεταβολές',()=>{
+ assert.equal(previewApiAllowed(env,'/api/overview','GET'),true);
+ for(const method of ['POST','PUT','PATCH','DELETE'])assert.equal(previewApiAllowed(env,'/api/overview',method),false);
 });

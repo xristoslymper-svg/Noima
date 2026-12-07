@@ -40,7 +40,7 @@ declare cap text:=repeat('a1',32);
  custom_key text:='custom:85500777-0000-4000-8000-000000000001';
  create_args jsonb; patient jsonb; retry jsonb; visit jsonb; saved jsonb; rows jsonb;
  proposal jsonb; approved jsonb; done jsonb; addendum jsonb; correction jsonb;
- pid uuid; version integer; chart jsonb;
+ pid uuid; version integer; chart jsonb; overview jsonb;
 begin
  create_args:=jsonb_build_object('p_request',request_id,'p_first_name','Δοκιμή','p_last_name','Hosted Smoke',
   'p_age',34,'p_phone','','p_landline','','p_contact_phone','','p_amka','','p_address','',
@@ -99,6 +99,9 @@ begin
  chart:=public.preview_clinical_gateway(cap,actor,workspace,'demo_patient_bundle_get',jsonb_build_object('p_patient',pid,'p_on','2026-12-07'));
  if chart->'patient'->>'id' is distinct from pid::text or chart->'sessions'->0->>'id' is distinct from session_id::text or not exists(select 1 from jsonb_array_elements(chart->'sections') s where s->>'id'=saved->>'id' and s->>'content'=saved->>'content') then raise exception 'batched_chart_identity_failed';end if;
 
+ overview:=public.preview_clinical_gateway(cap,actor,workspace,'demo_overview_state','{}'::jsonb);
+ if jsonb_typeof(overview->'events') is distinct from 'array' or jsonb_typeof(overview->'tasks') is distinct from 'array' or jsonb_typeof(overview->'psychometrics') is distinct from 'array' or jsonb_typeof(overview->'intakes') is distinct from 'array' then raise exception 'isolated_overview_read_failed';end if;
+
  addendum:=public.preview_clinical_gateway(cap,actor,workspace,'demo_addendum_create',jsonb_build_object(
   'p_session',session_id,'p_request','86600777-0000-4000-8000-000000000001',
   'p_kind','addendum','p_reason','Φανταστική προσθήκη','p_content','Έλεγχος ταυτότητας συντάκτη.'));
@@ -119,5 +122,5 @@ select jsonb_build_object('project','hphxfviibhvdpkogpebw','result',case when
  and not exists(select 1 from private.demo_patient_creation_requests where tester_id='82200777-0000-4000-8000-000000000001'::uuid)
  then 'PASS_ROLLED_BACK' else 'FAIL_FIXTURE_RESIDUE' end,
  'checks',jsonb_build_array('same-operation retry','changed payload conflict','custom save/reload',
-  'same visit registration','batched chart read','proposal/addendum/correction actor identity')) hosted_smoke;
+  'same visit registration','batched chart read','isolated dashboard read','proposal/addendum/correction actor identity')) hosted_smoke;
 

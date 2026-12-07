@@ -107,7 +107,38 @@ try{
  assert.ok(scaleElapsedMs<2000,'η ενιαία ανάγνωση των 501 επισκέψεων υπερβαίνει το όριο της απομονωμένης βάσης');
  results.push({check:'ενιαία ανάγνωση 501 επισκέψεων του ίδιου ασθενή',passed:true,visits:scaled.sessions.length,sections:scaled.sections.length,elapsedMs:scaleElapsedMs,payloadBytes:Buffer.byteLength(JSON.stringify(scaled),'utf8')});
 
+ // Seed all three overview datasets in two separate workspaces. These are
+ // disposable, bound fixtures; the typed read itself must not mutate any row.
+ const overviewOtherActor=randomUUID(),overviewOtherWorkspace=randomUUID();
+ await call(overviewOtherActor,overviewOtherWorkspace,'demo_tester_bootstrap');
+ const overviewOtherPatient=await call(overviewOtherActor,overviewOtherWorkspace,'demo_patient_create_retry',{...args,p_request:randomUUID(),p_first_name:'Γιάννης'});
+ const ownEvent=randomUUID(),foreignEvent=randomUUID(),ownAssessment=randomUUID(),foreignAssessment=randomUUID();
+ await admin.query("insert into public.demo_calendar_events(id,tester_id,patient_id,patient_name,scheduled_start,scheduled_end) values($1::uuid,$2::uuid,$3::uuid,$4::text,$5::timestamptz,$6::timestamptz),($7::uuid,$8::uuid,$9::uuid,$10::text,$11::timestamptz,$12::timestamptz)",[ownEvent,workspace,patient.id,'Άννα Παράδειγμα','2026-12-07T17:00:00Z','2026-12-07T17:45:00Z',foreignEvent,overviewOtherWorkspace,overviewOtherPatient.id,'Γιάννης Παράδειγμα','2026-12-07T19:00:00Z','2026-12-07T19:45:00Z']);
+ async function seedTask(who,space,pid,title){
+  await admin.query('begin');await admin.query('set local role authenticated');await admin.query("select set_config('request.jwt.claim.sub',$1,true)",[who]);
+  try{const task=(await admin.query('select to_jsonb(x) task from public.demo_task_create(p_tester=>$1::uuid,p_title=>$2::text,p_patient=>$3::uuid,p_due_at=>$4::timestamptz) x',[space,title,pid,'2026-12-08T10:00:00Z'])).rows[0].task;await admin.query('commit');return task}
+  catch(error){await admin.query('rollback');throw error}
+ }
+ const ownTask=await seedTask(actor,workspace,patient.id,'Έλεγχος δικής μου καταγραφής');
+ const foreignTask=await seedTask(overviewOtherActor,overviewOtherWorkspace,overviewOtherPatient.id,'Έλεγχος άλλου χώρου');
+ await admin.query("insert into private.demo_assessments(id,tester_id,patient_id,instrument,token_hash,status,expires_at,completed_at,answers,score) values($1::uuid,$2::uuid,$3::uuid,'PHQ-9',encode(sha256(convert_to($4::text,'UTF8')),'hex'),'completed',$5::timestamptz,$6::timestamptz,$7::jsonb,0),($8::uuid,$9::uuid,$10::uuid,'PHQ-9',encode(sha256(convert_to($11::text,'UTF8')),'hex'),'completed',$5::timestamptz,$6::timestamptz,$7::jsonb,0)",[ownAssessment,workspace,patient.id,randomUUID(),'2026-12-20T00:00:00Z','2026-12-07T10:00:00Z',JSON.stringify(Array(9).fill(0)),foreignAssessment,overviewOtherWorkspace,overviewOtherPatient.id,randomUUID()]);
+ const fingerprint=async()=>(
+  await admin.query("select md5(jsonb_build_object('events',(select jsonb_agg(to_jsonb(x) order by x.id) from public.demo_calendar_events x),'tasks',(select jsonb_agg(to_jsonb(x) order by x.id) from public.demo_tasks x),'assessments',(select jsonb_agg(to_jsonb(x) order by x.id) from private.demo_assessments x),'patients',(select jsonb_agg(to_jsonb(x) order by x.id) from public.demo_patients x),'sections',(select jsonb_agg(to_jsonb(x) order by x.id) from public.demo_session_sections x),'users',(select jsonb_agg(to_jsonb(x) order by x.id) from auth.users x),'members',(select jsonb_agg(to_jsonb(x) order by x.user_id) from private.pilot_members x),'audit',(select jsonb_agg(to_jsonb(x) order by x.id) from public.demo_calendar_audit x))::text) fingerprint")
+ ).rows[0].fingerprint;
+ const overviewBefore=await fingerprint();
+ const [ownOverview,foreignOverview]=await Promise.all([call(actor,workspace,'demo_overview_state'),call(overviewOtherActor,overviewOtherWorkspace,'demo_overview_state')]);
+ for(const value of [ownOverview,foreignOverview])for(const field of ['events','tasks','psychometrics'])assert.ok(Array.isArray(value[field]));
+ assert.deepEqual(ownOverview.events.map(x=>x.id),[ownEvent]);assert.deepEqual(foreignOverview.events.map(x=>x.id),[foreignEvent]);
+ assert.deepEqual(ownOverview.tasks.map(x=>x.id),[ownTask.id]);assert.deepEqual(foreignOverview.tasks.map(x=>x.id),[foreignTask.id]);
+ assert.deepEqual(ownOverview.psychometrics.map(x=>x.id),[ownAssessment]);assert.deepEqual(foreignOverview.psychometrics.map(x=>x.id),[foreignAssessment]);
+ assert.ok(ownOverview.psychometrics.every(x=>x.patient_id===patient.id&&!Object.hasOwn(x,'token_hash')&&!Object.hasOwn(x,'answers')));
+ assert.ok(foreignOverview.psychometrics.every(x=>x.patient_id===overviewOtherPatient.id&&!Object.hasOwn(x,'token_hash')&&!Object.hasOwn(x,'answers')));
+ await assert.rejects(call(actor,workspace,'demo_overview_state',{p_tester:overviewOtherWorkspace}),/preview_workspace_mismatch/);
+ assert.equal(await fingerprint(),overviewBefore,'η ανάγνωση επισκόπησης δεν πρέπει να αλλάζει δεδομένα ή ταυτότητες');
+ results.push({check:'επισκόπηση μόνο του σωστού χώρου χωρίς μεταβολές δεδομένων',passed:true,workspaces:2,datasets:['events','tasks','psychometrics'],rowsUnchanged:true});
+
  await mkdir('test-results/performance',{recursive:true});await writeFile('test-results/performance/gateway-concurrency.json',JSON.stringify({locale:'el',database:'loopback disposable service',results},null,2));
  console.log(JSON.stringify({locale:'el',results}));
 }finally{await admin.query('rollback');admin.release();await pool.end()}
+
 

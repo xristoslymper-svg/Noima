@@ -111,3 +111,13 @@ test('η ενιαία φόρτωση φακέλου απαιτεί πραγμα�
 });
 
 
+
+test('η επισκόπηση διαβάζει μόνο τον επαληθευμένο χώρο χωρίς μεταβολές',async()=>{
+ const count=async()=>(await sql('select (select count(*) from public.demo_patients)::int patients,(select count(*) from public.demo_sessions)::int sessions,(select count(*) from private.pilot_members)::int members'))[0];
+ const before=await count();
+ const overview=await call(actor,workspace,'demo_overview_state');
+ for(const field of ['events','tasks','psychometrics','intakes'])assert.ok(Array.isArray(overview[field]));
+ assert.deepEqual(await count(),before);
+ await assert.rejects(call(actor,workspace,'demo_overview_state',{p_tester:otherWorkspace}),/preview_workspace_mismatch/);
+ await assert.rejects(call(actor,otherWorkspace,'demo_overview_state'),/preview_identity_mismatch/);
+});

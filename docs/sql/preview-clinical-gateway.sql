@@ -42,7 +42,7 @@ begin
  if p_args is null or jsonb_typeof(p_args)<>'object' or octet_length(p_args::text)>120000 or p_args ?| array['p_actor','p_access_token','p_workspace'] then raise exception 'invalid_preview_arguments';end if;
  if p_args ? 'p_tester' and p_args->>'p_tester' is distinct from p_workspace::text then raise exception 'preview_workspace_mismatch' using errcode='42501';end if;
  -- Reject an unsupported capability before even provisioning isolated identities.
- if p_operation is null or p_operation not in ('read','demo_tester_bootstrap','demo_patient_create_retry','demo_patient_update_v2','demo_visit_create','demo_session_start','demo_visit_register','demo_visit_custom_save','demo_session_save_document','demo_session_save_section','demo_session_save_risk_tree','demo_history_save','demo_closure_save','demo_proposal_create','demo_proposal_approve','demo_addendum_create','demo_session_correction_create_v2','demo_medications_at','demo_medication_revisions_for_patient','demo_assessment_list','demo_context_revisions','demo_prior_course_get','demo_intake_list','demo_patient_bundle_get') then raise exception 'preview_operation_unavailable';end if;
+ if p_operation is null or p_operation not in ('read','demo_tester_bootstrap','demo_patient_create_retry','demo_patient_update_v2','demo_visit_create','demo_session_start','demo_visit_register','demo_visit_custom_save','demo_session_save_document','demo_session_save_section','demo_session_save_risk_tree','demo_history_save','demo_closure_save','demo_proposal_create','demo_proposal_approve','demo_addendum_create','demo_session_correction_create_v2','demo_medications_at','demo_medication_revisions_for_patient','demo_assessment_list','demo_context_revisions','demo_prior_course_get','demo_intake_list','demo_patient_bundle_get','demo_overview_state') then raise exception 'preview_operation_unavailable';end if;
  -- Most calls already have an identity. Read that mapping without a lock or
  -- INSERT/ON CONFLICT work. Only first-time provisioning shares an actor lock.
  select * into m from private.pilot_members where user_id=p_actor;
@@ -103,6 +103,7 @@ begin
   -- before JSON conversion and return only explicitly selected owned columns.
   execute format('select coalesce(jsonb_agg(to_jsonb(page)),''[]''::jsonb) from (select %s from public.%I t where t.tester_id=$1%s %s limit $3 offset $4) page',projection,target,predicate,case when ordering='' then '' else 'order by '||ordering end)
    into answer using p_workspace,filters,page_limit,page_offset;
+ when 'demo_overview_state' then answer:=public.demo_overview_state(p_workspace);
  when 'demo_patient_bundle_get' then answer:=public.demo_patient_bundle_get(p_workspace,(p_args->>'p_patient')::uuid,(p_args->>'p_on')::date);
  when 'demo_prior_course_get' then select to_jsonb(x) into answer from public.demo_prior_course_get(p_workspace,(p_args->>'p_patient')::uuid) x;
  when 'demo_intake_list' then answer:=public.demo_intake_list(p_workspace,(p_args->>'p_patient')::uuid);

@@ -34,3 +34,9 @@ test('η προβολή περιορίζει το περιεχόμενο χωρ�
  for(const name of ['demo_prior_course_get','demo_intake_list'])assert.equal(previewOperation('rpc/'+name,{method:'POST',body:JSON.stringify({p_tester:workspace,p_patient:actor})},workspace).operation,name);
 });
 
+
+test('η επισκόπηση περνά από τον ίδιο απομονωμένο προσαρμογέα χωρίς εμπιστοσύνη σε ταυτότητα browser',()=>{
+ assert.deepEqual(previewOperation('rpc/demo_overview_state',{method:'POST',body:'{}'},workspace),{operation:'demo_overview_state',args:{p_tester:workspace}});
+ assert.throws(()=>previewOperation('rpc/demo_overview_state',{method:'POST',body:JSON.stringify({p_tester:actor})},workspace),/preview_workspace_mismatch/);
+ assert.throws(()=>previewOperation('rpc/demo_overview_state',{method:'POST',body:JSON.stringify({p_actor:actor})},workspace),/invalid_preview_arguments/);
+});

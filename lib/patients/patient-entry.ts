@@ -20,6 +20,7 @@ export function possiblePatientMatches(patients:PatientIdentity[],form:PatientFo
  return patients.filter(p=>(first.length>=2&&normalizePatientText(p.first_name)===first&&(!last||normalizePatientText(p.last_name)===last))||(phone.length>=7&&[p.phone,p.landline,p.contact_phone].some(v=>(v||'').replace(/\D/g,'')===phone))||(email.length>3&&normalizePatientText(p.email||'')===email));
 }
 export const patientFormKey=(owner:string)=>owner?'noima-new-patient:'+owner:null;
+export const patientCreationKey=(owner:string)=>owner?'noima-new-patient-request:'+owner:null;
 type RecoveryStorage=Pick<Storage,'getItem'|'setItem'|'removeItem'>;
 type PatientCreationRequest={id:string;owner:string;payload:string};
 const creationField='__creation_request';
@@ -34,6 +35,17 @@ function creationRequest(value:Record<string,unknown>|null,owner:string):Patient
  const candidate=request as PatientCreationRequest;
  return candidate.owner===owner&&isClinicalId(candidate.id)&&typeof candidate.payload==='string'?candidate:null;
 }
+// Operation identity contains no demographics or clinical text. Its lifetime
+// follows the unresolved operation, not the 24-hour clinical recovery expiry.
+function pendingCreation(storage:RecoveryStorage,owner:string):{id:string;owner:string;version:1}|null{
+ const key=patientCreationKey(owner);if(!key)return null;
+ const raw=storage.getItem(key);if(!raw)return null;
+ try{
+  const value=JSON.parse(raw);
+  if(value&&typeof value==='object'&&!Array.isArray(value)&&value.version===1&&value.owner===owner&&isClinicalId(value.id))return {id:value.id,owner,version:1};
+ }catch{}
+ throw new Error('patient_creation_request_unavailable');
+}
 // This signature is for recovery/advisory behavior only. The database binds the
 // request key to the canonical payload and verified workspace independently.
 function creationPayload(value:PatientForm){
@@ -41,15 +53,22 @@ function creationPayload(value:PatientForm){
 }
 export function isPatientCreationRetry(storage:RecoveryStorage,owner:string,value:PatientForm){
  const request=creationRequest(recoveryValue(storage,owner),owner);
- return !!request&&request.payload===creationPayload(value);
+ const pending=pendingCreation(storage,owner);
+ // After PHI recovery expires there is no trustworthy advisory payload. Keep
+ // ordinary namesake review; the server checks the old UUID against its receipt.
+ return !!request&&(!pending||pending.id===request.id)&&request.payload===creationPayload(value);
 }
 export function preparePatientCreationRequest(storage:RecoveryStorage,owner:string,value:PatientForm,newId:()=>string=()=>crypto.randomUUID()){
  const key=patientFormKey(owner);if(!key)throw new Error('patient_creation_owner_required');
  const prior=creationRequest(recoveryValue(storage,owner),owner);
- const request={id:prior?.id||newId(),owner,payload:creationPayload(value)};
+ const pending=pendingCreation(storage,owner);
+ if(pending&&prior&&pending.id!==prior.id)throw new Error('patient_creation_request_unavailable');
+ const request={id:pending?.id||prior?.id||newId(),owner,payload:creationPayload(value)};
  if(!isClinicalId(request.id))throw new Error('invalid_patient_creation_request');
  // Persist before the network call. A lost response or page refresh must reuse
- // this key; editing fields does not start a new intent. Explicit discard does.
+ // this key even after PHI expiry; editing fields does not start a new intent.
+ // Explicit discard or an acknowledged success clears both storage entries.
+ storage.setItem(patientCreationKey(owner)!,JSON.stringify({id:request.id,owner,version:1}));
  writeRecovery(storage,key,JSON.stringify({...value,[creationField]:request}));
  return request.id;
 }
@@ -61,11 +80,12 @@ export function recoverPatientForm(storage:RecoveryStorage,owner:string):Patient
 export function persistPatientForm(storage:RecoveryStorage,owner:string,value:PatientForm){
  const key=patientFormKey(owner);if(!key)return;
  const request=creationRequest(recoveryValue(storage,owner),owner);
- if(!Object.values(value).some(Boolean)&&!request){clearPatientForm(storage,owner);return}
+ const pending=pendingCreation(storage,owner);
+ if(!Object.values(value).some(Boolean)&&!request&&!pending){clearPatientForm(storage,owner);return}
  writeRecovery(storage,key,JSON.stringify({...value,...(request?{[creationField]:request}:{})}));
 }
 export function clearPatientForm(storage:Pick<Storage,'removeItem'>,owner:string){
- const key=patientFormKey(owner);if(key){storage.removeItem(key);storage.removeItem(key+':expires')}
+ const key=patientFormKey(owner);if(key){storage.removeItem(key);storage.removeItem(key+':expires');storage.removeItem(patientCreationKey(owner)!)}
 }
 export const clinicDay=(value:string)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Athens',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
 export function hasOlderDraft(drafts:{started_at:string}[],now=new Date().toISOString()){return drafts.some(d=>clinicDay(d.started_at)<clinicDay(now))}

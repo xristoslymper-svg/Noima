@@ -49,20 +49,29 @@ try{
  await submit();await page.getByTestId('patient-created').waitFor();
  assert.equal(ledger.size,1);assert.equal(attempts.at(-1).request_id,originalRequest);
  assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),'noima-new-patient:'+owner),null);
+ assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),'noima-new-patient-request:'+owner),null);
  // A genuinely separate same-name patient remains possible with explicit review.
  await page.goto(origin+'/patients/new');await fill('Μαρία','Δείγμα','6900000002');await submit();
  await page.getByRole('button',{name:'Είναι διαφορετικός ασθενής — δημιουργία'}).click();await page.getByTestId('patient-created').waitFor();
  assert.equal(ledger.size,2);assert.notEqual(attempts.at(-1).request_id,originalRequest);
+ // More than 24 hours after an uncertain commit, an open form still retains
+ // its values. Clinical recovery expires, but retry must not mint another UUID.
+ loseNextResponse=true;await page.goto(origin+'/patients/new');await fill('Αλεξάνδρα','Παράδειγμα','6900000005');await submit();
+ await page.getByRole('alert').waitFor();assert.equal(ledger.size,3);const expiredRequest=attempts.at(-1).request_id;
+ await page.evaluate(key=>sessionStorage.setItem(key+':expires',String(Date.now()-25*60*60*1000)),'noima-new-patient:'+owner);
+ await submit();await page.getByTestId('patient-created').waitFor();
+ assert.equal(attempts.at(-1).request_id,expiredRequest);assert.equal(ledger.size,3);
+ assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),'noima-new-patient-request:'+owner),null);
  // An uncertain write stays bound to its key if fields change before retry.
  loseNextResponse=true;await page.goto(origin+'/patients/new');await fill('Νικόλαος','Παράδειγμα','6900000003');await submit();
- await page.getByRole('alert').waitFor();assert.equal(ledger.size,3);const uncertainRequest=attempts.at(-1).request_id;
+ await page.getByRole('alert').waitFor();assert.equal(ledger.size,4);const uncertainRequest=attempts.at(-1).request_id;
  await page.getByLabel('Κινητό',{exact:true}).fill('6900000004');let rejected=page.waitForResponse(r=>r.url().endsWith('/api/patients/demo/runtime')&&r.request().method()==='POST');await submit();assert.equal((await rejected).status(),409);await page.getByRole('alert').waitFor();
- assert.equal(attempts.at(-1).request_id,uncertainRequest);assert.equal(ledger.size,3);
+ assert.equal(attempts.at(-1).request_id,uncertainRequest);assert.equal(ledger.size,4);
  assert.equal(patients.at(-1).phone,'6900000003');assert.equal(await page.getByLabel('Κινητό',{exact:true}).inputValue(),'6900000004');
  await page.reload();assert.equal(await page.getByLabel('Κινητό',{exact:true}).inputValue(),'6900000004');rejected=page.waitForResponse(r=>r.url().endsWith('/api/patients/demo/runtime')&&r.request().method()==='POST');await submit();assert.equal((await rejected).status(),409);await page.getByRole('alert').waitFor();
- assert.equal(attempts.at(-1).request_id,uncertainRequest);assert.equal(ledger.size,3);
+ assert.equal(attempts.at(-1).request_id,uncertainRequest);assert.equal(ledger.size,4);
  assert.deepEqual(errors,[]);
  await page.screenshot({path:resolve(out,'changed-payload-retained.png'),fullPage:true});
- writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',scenarios:['lost acknowledgement + refresh reuse one request and one patient','legitimate same-name patient gets a distinct intent','changed payload with same key returns409 and retains fields'],patients:patients.length,attempts:attempts.length,externalConnections:false},null,2));
+ writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',scenarios:['lost acknowledgement + refresh reuse one request and one patient','legitimate same-name patient gets a distinct intent','expired clinical recovery after25hours retains pending UUID and does not create another patient','changed payload with same key returns409 and retains fields'],patients:patients.length,attempts:attempts.length,externalConnections:false},null,2));
 }finally{await browser.close();await new Promise(r=>server.close(r))}
 

@@ -1,0 +1,23 @@
+name: Generate performance migration name
+on:
+  push:
+    branches: [codex/clinical-persistence-hardening]
+permissions:
+  contents: read
+jobs:
+  migration-name:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Discover and generate the migration file
+        run: |
+          npx --yes supabase@2.119.0 migration --help
+          npx --yes supabase@2.119.0 migration new --help
+          npx --yes supabase@2.119.0 migration new coordinated_patient_loading
+          find supabase/migrations -name '*coordinated_patient_loading.sql'

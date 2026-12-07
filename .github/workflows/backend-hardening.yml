@@ -1,0 +1,25 @@
+name: Clinical backend hardening
+on:
+  push:
+    branches: [codex/clinical-persistence-hardening]
+permissions:
+  contents: read
+jobs:
+  migration-name:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Discover pinned migration CLI
+        run: |
+          npx --yes supabase@2.119.0 migration --help
+          npx --yes supabase@2.119.0 migration new --help
+      - name: Generate migration filename without a database connection
+        run: |
+          npx --yes supabase@2.119.0 migration new clinical_backend_hardening
+          find supabase/migrations -name '*clinical_backend_hardening.sql' -printf 'GENERATED_MIGRATION=%f\n'

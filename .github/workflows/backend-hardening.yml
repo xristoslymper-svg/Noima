@@ -2,12 +2,45 @@ name: Clinical backend hardening
 on:
   push:
     branches: [codex/clinical-persistence-hardening]
+  pull_request:
+    paths:
+      - 'app/patients/new/**'
+      - 'app/api/patients/demo/**'
+      - 'lib/patients/**'
+      - 'lib/pilot/**'
+      - 'supabase/migrations/**'
+      - 'docs/sql/preview-clinical-gateway.sql'
+      - 'tests/*hardening*'
+      - 'tests/*preview*'
+      - 'browser-tests/patient-create-retry*'
+      - '.github/workflows/backend-hardening.yml'
 permissions:
   contents: read
+concurrency:
+  group: backend-hardening-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  migration-name:
+  database-and-greek-browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: backend_hardening_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CLINICAL_DATA_MODE: synthetic
+      EXTERNAL_AI_ENABLED: 'false'
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: fixture-only
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,11 +48,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Discover pinned migration CLI
-        run: |
-          npx --yes supabase@2.119.0 migration --help
-          npx --yes supabase@2.119.0 migration new --help
-      - name: Generate migration filename without a database connection
-        run: |
-          npx --yes supabase@2.119.0 migration new clinical_backend_hardening
-          find supabase/migrations -name '*clinical_backend_hardening.sql' -printf 'GENERATED_MIGRATION=%f\n'
+          cache: npm
+      - run: npm ci
+      - name: Exact migrations, ownership and retry regression tests
+        run: node --experimental-strip-types --test tests/backend-hardening.test.mjs tests/patient-create-retry.test.mjs tests/isolated-clinical-preview.test.mjs tests/preview-gateway.test.mjs tests/preview-api-policy.test.mjs
+      - run: npm install --no-save --package-lock=false pg@8.16.3 playwright@1.57.0 esbuild@0.25.0
+      - name: Real PostgreSQL overlapping retries
+        run: node --experimental-strip-types browser-tests/backend-hardening-concurrency.mjs
+        env:
+          HARDENING_TEST_DATABASE_URL: postgres://postgres:fixture-only@127.0.0.1:5432/backend_hardening_fixture
+      - run: npx playwright install --with-deps chromium
+      - name: Existing Greek patient form, response loss and refresh
+        run: node browser-tests/patient-create-retry.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: greek-backend-hardening-evidence
+          path: test-results/patient-create-retry/
+          retention-days: 7

@@ -1,3 +1,4 @@
+import {isolatedPreviewRequired} from './isolated-clinical-preview';
 import {errorJson} from '@/i18n/errors';
 import { pilotClient } from './server';
 import { pilotScope } from './request-scope';
@@ -9,6 +10,7 @@ export function withPilot(handler:(request:Request)=>Promise<Response>, publicAs
     if(mode&&!['demo','synthetic'].includes(mode))
       return errorJson({error:'Η πραγματική κλινική πρόσβαση δεν έχει ενεργοποιηθεί.',code:'clinical_data_disabled'},{status:403});
     const path=new URL(request.url).pathname;
+    if(isolatedPreviewRequired(process.env)&&!['/api/patients/demo/runtime','/api/patients/demo/custom-section'].includes(path))return errorJson({error:'Η ενέργεια δεν αποθηκεύτηκε. Δοκιμάστε ξανά.'},{status:503});
     if(process.env.EXTERNAL_AI_ENABLED==='false' && (path==='/api/transcribe'||path==='/api/intake/scan'||path==='/api/calendar/command/parse'||(/^\/api\/clinical\/(extract|polish|closure|summary)(\/|$)/.test(path)&&request.method!=='GET')))
       return errorJson({error:'Η εξωτερική υπηρεσία AI είναι απενεργοποιημένη.',code:'external_ai_disabled'},{status:503});
     return authenticatedHandler(request);
@@ -38,7 +40,7 @@ export function withPilot(handler:(request:Request)=>Promise<Response>, publicAs
       method:request.method,headers:request.headers,
       ...(request.method==='GET'||request.method==='HEAD'?{}:{body:body?JSON.stringify({...body,tester:identity.workspace_id}):await request.arrayBuffer()}),
     });
-    const response=await pilotScope.run({token:session.access_token,workspace:identity.workspace_id,outputLocale:request.headers.get('x-noima-output-locale')==='en'?'en':'el'},()=>handler(scoped));
+    const response=await pilotScope.run({token:session.access_token,workspace:identity.workspace_id,actorId:user.id,outputLocale:request.headers.get('x-noima-output-locale')==='en'?'en':'el'},()=>handler(scoped));
     response.headers.set('Cache-Control','private, no-store');
     return response;
   };

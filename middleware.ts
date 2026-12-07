@@ -4,8 +4,26 @@ import { supabaseUrl, supabaseKey } from './lib/pilot/config';
 import {resolveLocale, localeCookie} from './i18n/config';
 import {recipientLocale} from './i18n/recipient';
 import {mobileV2Enabled} from './components/mobile/mobile-v2';
+import {previewApiIsolationRequired,previewApiAllowed} from './lib/pilot/preview-api-policy';
 
 export async function middleware(request:NextRequest) {
+  // Previously API routes bypassed this middleware. Keep that behavior outside
+  // the isolated branch, and deny unsupported preview APIs before ANY handler,
+  // Supabase auth refresh, metadata update or primary-database operation.
+  const apiPath=request.nextUrl.pathname;
+  if(apiPath==='/api'||apiPath.startsWith('/api/')){
+    if(!previewApiIsolationRequired(process.env))return NextResponse.next();
+    let action:unknown;
+    if(apiPath==='/api/pilot'&&request.method==='POST'){
+      const body=await request.clone().json().catch(()=>null);
+      action=body&&typeof body==='object'&&!Array.isArray(body)?body.action:undefined;
+    }
+    if(!previewApiAllowed(process.env,apiPath,request.method,action))return NextResponse.json(
+      {error:'Η ενέργεια δεν αποθηκεύτηκε. Δοκιμάστε ξανά.',code:'isolated_preview_operation_unavailable'},
+      {status:403,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow'}},
+    );
+    return NextResponse.next();
+  }
   if(/^\/iatreio\/[a-z0-9][a-z0-9-]{2,59}\/?$/.test(request.nextUrl.pathname)&&(process.env.VERCEL_ENV==='production'||(process.env.VERCEL_ENV==='preview'&&['codex/public-practice','codex/public-booking-calendar'].includes(process.env.VERCEL_GIT_COMMIT_REF||'')))){const publicHeaders=new Headers(request.headers);publicHeaders.delete('x-noima-locale');publicHeaders.set('x-noima-locale',recipientLocale(request.nextUrl.searchParams.get('lang')));const result=NextResponse.next({request:{headers:publicHeaders}});result.headers.set('Cache-Control','no-store');result.headers.set('X-Robots-Tag','noindex, nofollow');result.headers.set('Referrer-Policy','no-referrer');return result;}
   // Public form only: GET never verifies or consumes an email recovery token.
   if(request.nextUrl.pathname==='/reset-password'){
@@ -53,4 +71,5 @@ export async function middleware(request:NextRequest) {
   response.headers.set('Cache-Control','private, no-store');
   return response;
 }
-export const config={matcher:['/((?!api|auth/callback|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|wasm|onnx)$).*)']};
+export const config={matcher:['/api/:path*','/((?!api|auth/callback|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|wasm|onnx)$).*)']};
+

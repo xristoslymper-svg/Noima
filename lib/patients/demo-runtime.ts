@@ -1,3 +1,5 @@
+import {isolatedPreviewRequired,isolatedClinicalRequest} from '@/lib/pilot/isolated-clinical-preview';
+import {pilotScope} from '@/lib/pilot/request-scope';
 import type {ContextRevision} from '../clinical/continuity-context';
 import type {ContinuityDraft,VisitContinuity} from '../clinical/continuity';
 import {pilotAuthorization} from '@/lib/pilot/request-scope';
@@ -18,8 +20,9 @@ export type DemoMedicationEvent = { id:string; patient_id:string; medication_id:
 export type DemoMedicationSideEffect = { id:string; patient_id:string; medication_id:string; session_id:string|null; effect_text:string; severity:'mild'|'moderate'|'severe'; impact:string; noted_on:string; resolved_on:string|null; note:string; created_at:string; updated_at:string };
 export type PatientBundle = { contextRevisions?:ContextRevision[]; clinical_day?:string; patient:DemoPatient; sessions:DemoSession[]; sections:DemoSection[]; risks:DemoRisk[]; history:DemoHistory|null; medications:DemoMedication[]; medicationEvents:DemoMedicationEvent[]; medicationSideEffects:DemoMedicationSideEffect[]; medicationRevisions:{event_id:string;replacement_id:string|null;reason:string;created_at:string}[]; proposals:ClinicalProposal[]; addenda:Addendum[]; corrections:StructuredCorrection[]; assessments:Assessment[]; appointments:{id:string;session_id:string|null;appointment_type:string;scheduled_start:string;scheduled_end:string;status:string}[] };
 
-function configured(){ if(process.env.VERCEL_ENV==='preview'&&process.env.VERCEL_GIT_COMMIT_REF==='codex/clinical-persistence-hardening')throw new Error('isolated_preview_not_configured'); if(!URL || !KEY) throw new Error('demo_runtime_not_configured'); }
+function configured(){ if(!URL || !KEY) throw new Error('demo_runtime_not_configured'); }
 export async function request(path:string, init:RequestInit={}){
+  if(isolatedPreviewRequired(process.env))return isolatedClinicalRequest(path,init,pilotScope.getStore(),process.env);
   configured();
   const response=await fetch(`${URL}/rest/v1/${path}`,{...init,headers:{...headers(),...(init.headers||{})},cache:'no-store'});
   const text=await response.text();
@@ -75,8 +78,9 @@ export async function listPatientRows(tester:string){
   next_appointment:nextAppointments.get(patient.id)||null,
  }));
 }
-export async function createPatient(tester:string,input:{first_name:string;last_name:string;age:number|null;phone:string;landline:string;contact_phone:string;amka:string;address:string;email:string;chief_complaint:string}){
-  await bootstrap(tester); return one<DemoPatient>(await rpc('demo_patient_create_v3',{p_tester:tester,p_first_name:input.first_name,p_last_name:input.last_name,p_age:input.age,p_phone:input.phone,p_landline:input.landline,p_contact_phone:input.contact_phone,p_amka:input.amka,p_address:input.address,p_email:input.email,p_complaint:input.chief_complaint}));
+export async function createPatient(tester:string,input:{first_name:string;last_name:string;age:number|null;phone:string;landline:string;contact_phone:string;amka:string;address:string;email:string;chief_complaint:string},requestId:string){
+  if(!isClinicalId(requestId))throw new Error('invalid_patient_creation_request');
+  await bootstrap(tester); return one<DemoPatient>(await rpc('demo_patient_create_retry',{p_tester:tester,p_request:requestId,p_first_name:input.first_name,p_last_name:input.last_name,p_age:input.age,p_phone:input.phone,p_landline:input.landline,p_contact_phone:input.contact_phone,p_amka:input.amka,p_address:input.address,p_email:input.email,p_complaint:input.chief_complaint}));
 }
 export async function patientBundle(tester:string,patientRef:string):Promise<PatientBundle>{
   if(!isClinicalId(patientRef))throw new Error('patient_not_found');
@@ -103,3 +107,4 @@ export async function patientBundle(tester:string,patientRef:string):Promise<Pat
   ]);
   return {contextRevisions:rows<ContextRevision>(contextRevisions),clinical_day:clinicalDay,patient,medicationRevisions:rows<PatientBundle['medicationRevisions'][number]>(revisions),proposals:rows<ClinicalProposal>(proposals),addenda:rows<Addendum>(addenda),corrections:rows<StructuredCorrection>(corrections),assessments:rows<Assessment>(assessments),appointments:rows<PatientBundle['appointments'][number]>(appointments),sessions:rows<DemoSession>(sessions),sections:rows<DemoSection>(sections),risks:rows<DemoRisk>(risks),history:rows<DemoHistory>(history)[0]||null,medications:rows<DemoMedication>(medications),medicationEvents:rows<DemoMedicationEvent>(events),medicationSideEffects:rows<DemoMedicationSideEffect>(sideEffects)};
 }
+

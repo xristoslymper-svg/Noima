@@ -19,7 +19,7 @@ export function transcriptionRoute({authenticated=true,membership=true,provider,
   vm.runInNewContext(compiled,{
    module:mod,exports:mod.exports,
    require:name=>{if(name==='@/i18n/errors')return {errorJson};if(!(name in mocks))throw new Error('Unexpected import: '+name);return mocks[name]},
-   Request,Response,FormData,File,Blob,URL,AbortController,DOMException,setTimeout,clearTimeout,
+   Request,Response,FormData,File,Blob,URL,AbortController,AbortSignal,DOMException,setTimeout,clearTimeout,
    process:{env},
    fetch:async(url,init)=>{
     if(url!=='https://speech-provider.invalid/v1/audio/transcriptions')throw new Error('Unexpected provider URL');
@@ -29,7 +29,8 @@ export function transcriptionRoute({authenticated=true,membership=true,provider,
   },{filename:path});
   return mod.exports;
  }
- const {withPilot}=load('lib/pilot/route.ts',{'./server':{pilotClient:async()=>client},'./request-scope':{pilotScope:scope}});
+ const isolation=load('lib/pilot/isolated-clinical-preview.ts',{});
+ const {withPilot}=load('lib/pilot/route.ts',{'./server':{pilotClient:async()=>client},'./request-scope':{pilotScope:scope},'./isolated-clinical-preview':isolation});
  const {POST}=load('app/api/transcribe/route.ts',{'@/lib/pilot/route':{withPilot}},routeSource);
  return {POST,calls};
 }
@@ -38,3 +39,4 @@ export function uploadRequest({key='audio',file=new File([new Uint8Array([26,69,
  const form=new FormData();if(file!==null)form.set(key,file);form.set('purpose',purpose);extra?.(form);
  return new Request('https://noima.test/api/transcribe',{method:'POST',headers:{Origin:'https://noima.test',...headers},body:form});
 }
+

@@ -943,7 +943,9 @@
       ".github/workflows/teleconsultations.yml",
       "lib/pilot/preview-api-policy.ts",
       "tests/preview-api-policy.test.mjs",
-      ".npmrc"
+      ".npmrc",
+      "docs/clinical-persistence-preview.md",
+      "docs/sql/clinical-preview-smoke.sql"
     ]
   }
 }

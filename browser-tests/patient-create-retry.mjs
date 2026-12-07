@@ -10,7 +10,7 @@ const owner='10000000-0000-4000-8000-000000000001';
 const ledger=new Map(),patients=[],attempts=[];let loseNextResponse=true;
 await build({entryPoints:['browser-tests/patient-create-retry-fixture.tsx'],bundle:true,outfile:resolve(out,'fixture.js'),jsx:'automatic',define:{'process.env':'{}','process.env.NODE_ENV':'"production"','process.env.NEXT_PUBLIC_NOIMA_MOBILE_V2':'"0"'},alias:{'@':process.cwd()},loader:{'.module.css':'local-css'},plugins:[{name:'navigation',setup(b){
  b.onResolve({filter:/^next\/(link|navigation)$/},a=>({path:a.path,namespace:'navigation'}));
- b.onLoad({filter:/.*/,namespace:'navigation'},a=>({loader:'jsx',resolveDir:process.cwd(),contents:a.path==='next/link'?"import React from 'react';export default function Link({children,...p}){return <a {...p}>{children}</a>}":"export const useRouter=()=>({push:u=>location.assign(u)});"}));
+ b.onLoad({filter:/.*/,namespace:'navigation'},a=>({loader:'jsx',resolveDir:process.cwd(),contents:a.path==='next/link'?"import React from 'react';export default function Link({children,...p}){return <a {...p}>{children}</a>}":"export const useRouter=()=>({push:u=>{if(new URLSearchParams(location.search).get('slow_navigation')==='1'){document.documentElement.dataset.pendingNavigation=u;setTimeout(()=>location.assign(u),2000)}else location.assign(u)}});"}));
 }}]});
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://fixture');res.setHeader('cache-control','no-store');
@@ -27,8 +27,6 @@ const server=createServer(async(req,res)=>{
    const patient={id:'20000000-0000-4000-8000-'+String(patients.length+1).padStart(12,'0'),first_name:body.first_name,last_name:body.last_name,phone:body.phone,email:body.email,reported_age:null,registry_number:patients.length+1};
    saved={payload,patient};ledger.set(key,saved);patients.push(patient);
   }
-  // The write committed, but no HTTP acknowledgement reaches the client.
-  if(loseNextResponse){loseNextResponse=false;res.destroy();return}
   return res.end(JSON.stringify({patient:saved.patient}));
  }
  if(url.pathname==='/fixture.js'||url.pathname==='/fixture.css'){res.setHeader('content-type',url.pathname.endsWith('.css')?'text/css':'text/javascript');return res.end(readFileSync(resolve(out,url.pathname.slice(1))))}
@@ -39,14 +37,31 @@ const browser=await chromium.launch();
 try{
  const context=await browser.newContext({viewport:{width:1440,height:1000}});
  await context.addCookies([{name:'noima-workspace-id',value:owner,url:origin}]);
- await context.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
+ await context.route('**/*',async route=>{
+  const request=route.request();
+  if(!request.url().startsWith(origin))return route.abort();
+  if(request.method()==='POST'&&new URL(request.url()).pathname==='/api/patients/demo/runtime'&&loseNextResponse){
+   loseNextResponse=false;
+   // The real fixture handler commits and responds. Withhold its acknowledgement
+   // at the browser transport boundary; a TCP close can cause Chromium to retry.
+   const committed=await route.fetch();assert.equal(committed.status(),200);
+   return route.abort('failed');
+  }
+  return route.continue();
+ });
  const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>dialog.accept());
  const fill=async(first,last,phone)=>{await page.getByLabel('Όνομα *',{exact:true}).fill(first);await page.getByLabel('Επώνυμο',{exact:true}).fill(last);await page.getByLabel('Κινητό',{exact:true}).fill(phone)};
  const submit=()=>page.getByRole('button',{name:'Δημιουργία φακέλου',exact:true}).click();
- await page.goto(origin+'/patients/new');await fill('Μαρία','Δείγμα','6900000001');await submit();
+ await page.goto(origin+'/patients/new?slow_navigation=1');await fill('Μαρία','Δείγμα','6900000001');await submit();
  await page.getByRole('alert').waitFor();assert.equal(ledger.size,1);const originalRequest=attempts[0].request_id;
  await page.reload();assert.equal(await page.getByLabel('Κινητό',{exact:true}).inputValue(),'6900000001');
- await submit();await page.getByTestId('patient-created').waitFor();
+ await submit();await page.waitForFunction(()=>Boolean(document.documentElement.dataset.pendingNavigation));
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ // The server acknowledged creation but navigation has not finished. A second
+ // physical click must stay disabled and must not mint another creation intent.
+ const createButton=page.locator('.intake-footer .save-intake'),acceptedAttempts=attempts.length;
+ assert.equal(await createButton.isDisabled(),true);const box=await createButton.boundingBox();assert.ok(box);await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+ await page.getByTestId('patient-created').waitFor();assert.equal(attempts.length,acceptedAttempts);
  assert.equal(ledger.size,1);assert.equal(attempts.at(-1).request_id,originalRequest);
  assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),'noima-new-patient:'+owner),null);
  assert.equal(await page.evaluate(key=>sessionStorage.getItem(key),'noima-new-patient-request:'+owner),null);
@@ -72,6 +87,7 @@ try{
  assert.equal(attempts.at(-1).request_id,uncertainRequest);assert.equal(ledger.size,4);
  assert.deepEqual(errors,[]);
  await page.screenshot({path:resolve(out,'changed-payload-retained.png'),fullPage:true});
- writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',scenarios:['lost acknowledgement + refresh reuse one request and one patient','legitimate same-name patient gets a distinct intent','expired clinical recovery after25hours retains pending UUID and does not create another patient','changed payload with same key returns409 and retains fields'],patients:patients.length,attempts:attempts.length,externalConnections:false},null,2));
+ writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',scenarios:['lost acknowledgement + refresh reuse one request and one patient','successful acknowledgement keeps submission latched during delayed navigation and a second click','legitimate same-name patient gets a distinct intent','expired clinical recovery after25hours retains pending UUID and does not create another patient','changed payload with same key returns409 and retains fields'],patients:patients.length,attempts:attempts.length,externalConnections:false},null,2));
 }finally{await browser.close();await new Promise(r=>server.close(r))}
+
 

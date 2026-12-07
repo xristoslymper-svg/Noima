@@ -942,7 +942,8 @@
       ".github/workflows/selective-production.yml",
       ".github/workflows/teleconsultations.yml",
       "lib/pilot/preview-api-policy.ts",
-      "tests/preview-api-policy.test.mjs"
+      "tests/preview-api-policy.test.mjs",
+      ".npmrc"
     ]
   }
 }

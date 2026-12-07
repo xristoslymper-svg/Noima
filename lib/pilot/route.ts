@@ -10,7 +10,7 @@ export function withPilot(handler:(request:Request)=>Promise<Response>, publicAs
     if(mode&&!['demo','synthetic'].includes(mode))
       return errorJson({error:'Η πραγματική κλινική πρόσβαση δεν έχει ενεργοποιηθεί.',code:'clinical_data_disabled'},{status:403});
     const path=new URL(request.url).pathname;
-    if(isolatedPreviewRequired(process.env)&&(!['/api/patients/demo/runtime','/api/patients/demo/custom-section','/api/patients/demo/visit','/api/overview'].includes(path)||(['/api/patients/demo/visit','/api/overview'].includes(path)&&request.method!=='GET')))return errorJson({error:'Η ενέργεια δεν αποθηκεύτηκε. Δοκιμάστε ξανά.'},{status:503});
+    if(isolatedPreviewRequired(process.env)&&(!['/api/patients/demo/runtime','/api/patients/demo/custom-section','/api/patients/demo/visit','/api/patients/demo/prior-course','/api/overview'].includes(path)||(['/api/patients/demo/visit','/api/patients/demo/prior-course','/api/overview'].includes(path)&&request.method!=='GET')))return errorJson({error:'Η ενέργεια δεν αποθηκεύτηκε. Δοκιμάστε ξανά.'},{status:503});
     if(process.env.EXTERNAL_AI_ENABLED==='false' && (path==='/api/transcribe'||path==='/api/intake/scan'||path==='/api/calendar/command/parse'||(/^\/api\/clinical\/(extract|polish|closure|summary)(\/|$)/.test(path)&&request.method!=='GET')))
       return errorJson({error:'Η εξωτερική υπηρεσία AI είναι απενεργοποιημένη.',code:'external_ai_disabled'},{status:503});
     return authenticatedHandler(request);

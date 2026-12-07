@@ -13,7 +13,7 @@ import {recordDate} from './PatientRecordSummary';
 import styles from './PatientRecord.module.css';
 import journeyStyles from './PatientJourney.module.css';
 
-export default function PatientTimeline({bundle,selectedSessionId,onVisit,onMeasurements,onTreatment,viewer,beforeNavigate,priorCourseEnabled=false,onPriorCourseSettled,readOnly=false}:{readOnly?:boolean;beforeNavigate?:MutableRefObject<(()=>Promise<void>)|null>;priorCourseEnabled?:boolean;onPriorCourseSettled?:(warning:string)=>void;bundle:PatientBundle;selectedSessionId:string|null;onVisit:(id:string|null)=>void;onMeasurements:(id?:string)=>void;onTreatment:()=>void;viewer:ReactNode}){
+export default function PatientTimeline({bundle,selectedSessionId,onVisit,onMeasurements,onTreatment,viewer,beforeNavigate,priorCourseEnabled=false,onPriorCourseSettled,readOnly=false}:{readOnly?:boolean;beforeNavigate?:MutableRefObject<(()=>Promise<void>)|null>;priorCourseEnabled?:boolean;onPriorCourseSettled?:(warning:string,saved?:boolean)=>void;bundle:PatientBundle;selectedSessionId:string|null;onVisit:(id:string|null)=>void;onMeasurements:(id?:string)=>void;onTreatment:()=>void;viewer:ReactNode}){
  const ui=useUiText();
 
  const t=useTranslations();
@@ -27,7 +27,7 @@ export default function PatientTimeline({bundle,selectedSessionId,onVisit,onMeas
  const independent=unlinked;
  const emptyMessage=!visits.length?'Δεν έχουν καταγραφεί επισκέψεις ακόμη.':filter==='treatment'?'Δεν υπάρχουν επισκέψεις με συνδεδεμένες αλλαγές αγωγής ή παρενέργειες.':'Δεν υπάρχουν επισκέψεις με συνδεδεμένες ολοκληρωμένες μετρήσεις.';
  return <section className={styles.record+' '+journeyStyles.timeline}><span className="kicker">{t('patients.longitudinalKicker')}</span><h2><PatientVisualIcon name="timeline"/>{t('visits.title')}</h2>
-  {priorCourseEnabled&&<PriorCourseSection key={bundle.patient.id} patientId={bundle.patient.id} beforeNavigate={beforeNavigate} onSettled={onPriorCourseSettled}/>}
+  {priorCourseEnabled&&<PriorCourseSection key={bundle.patient.id} snapshot={bundle.readPresentation} patientId={bundle.patient.id} beforeNavigate={beforeNavigate} onSettled={onPriorCourseSettled}/>}
   <div className={styles.filters} aria-label={t('accessibility.timelineFilters')}>{([['all',t('current.m056')],['treatment',t('polish.m044')],['measurements',t('polish.m045')]] as const).map(([key,label])=><button key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}</div>
   {events.length?<ol className={styles.list} aria-label={t('current.m059')}>{events.map(event=>{
    const linked=context.get(event.sessionId!)!;
@@ -45,3 +45,5 @@ export default function PatientTimeline({bundle,selectedSessionId,onVisit,onMeas
   {selectedSessionId&&!bundle.sessions.some(s=>s.id===selectedSessionId)&&<p role="status">{t('visits.recordUnavailable')}</p>}
  </section>;
 }
+
+

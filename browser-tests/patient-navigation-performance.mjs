@@ -9,7 +9,7 @@ const out=resolve('test-results/patient-navigation-performance');mkdirSync(out,{
 const original=JSON.parse(readFileSync('browser-tests/fixtures/warm-patient.json','utf8'));
 const first=original.patient.id,second='10000000-0000-4000-8000-000000000007',owner='10000000-0000-4000-8000-000000000001';
 let delay=150,revision=1,active=0,maximumActive=0,aborted=0,writes=0;
-const reads=[],shells=[],timings=[],readPosts=[],mutations=[];
+const reads=[],shells=[],timings=[],readPosts=[],mutations=[],unexpectedGets=[];
 function chart(patient){
  const copy=JSON.parse(JSON.stringify(original));
  const name=patient===second?'Δανάη':'Ελένη';
@@ -20,7 +20,7 @@ function chart(patient){
  // same verified patient/workspace/day snapshot instead of their legacy reads.
  copy.readPresentation={version:1,patient_id:patient,workspace_id:owner,
   clinical_day:new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Athens',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),
-  summary:{status:'unavailable'},reportedHistories:{status:'ready',records:[]}};
+  summary:{status:'unavailable'},reportedHistories:{status:'ready',records:[]},priorCourse:{status:'ready',record:null}};
  return copy;
 }
 await build({entryPoints:['browser-tests/patient-navigation-performance-fixture.tsx'],bundle:true,outfile:resolve(out,'fixture.js'),jsx:'automatic',define:{'process.env':'{}','process.env.NODE_ENV':'"production"','process.env.NEXT_PUBLIC_NOIMA_MOBILE_V2':'"0"'},alias:{'@':process.cwd()},loader:{'.module.css':'local-css'},plugins:[{name:'fixture-navigation',setup(b){
@@ -52,9 +52,11 @@ const server=createServer(async(req,res)=>{
    finish();return;
   }
   if(url.pathname==='/api/patients/demo/visit'){shells.push(url.href);return res.end(JSON.stringify({bundle:chart(url.searchParams.get('patient'))}))}
+  if(url.pathname==='/api/pilot')return res.end(JSON.stringify({user_id:owner,email:'',has_password:true,identity:{workspace_id:owner,full_name:'Δοκιμή γιατρού'}}));
+  unexpectedGets.push(url.pathname);
   if(url.pathname.includes('summary')){res.statusCode=404;return res.end(JSON.stringify({error:'Δεν υπάρχει αποθηκευμένη σύνοψη.',code:'summary_unavailable'}))}
   if(url.pathname==='/api/intake')return res.end(JSON.stringify({intakes:[]}));
-  if(url.pathname==='/api/pilot')return res.end(JSON.stringify({user_id:owner,email:'',has_password:true,identity:{workspace_id:owner,full_name:'Δοκιμή γιατρού'}}));
+
   return res.end(JSON.stringify({}));
  }
  if(url.pathname==='/fixture.js'||url.pathname==='/fixture.css'){res.setHeader('content-type',url.pathname.endsWith('.css')?'text/css':'text/javascript');return res.end(readFileSync(resolve(out,url.pathname.slice(1))))}
@@ -145,7 +147,7 @@ try{
  assert.equal(await page.locator('.patient-hero h1').innerText(),'Δανάη Ενημέρωση');
  assert.ok(aborted>=1,'η παλιά ανάγνωση ακυρώθηκε κατά την αλλαγή ασθενή');
  assert.equal(shells.length,0);assert.deepEqual(mutations,[],'καμία απρόσμενη κλινική εγγραφή');assert.equal(writes,0);
- assert.deepEqual(readPosts,[],'το συγκεντρωτικό στιγμιότυπο αποφεύγει τις παλιές αναγνώσεις υποενοτήτων');assert.deepEqual(errors,[]);
+ assert.deepEqual(readPosts,[],'το συγκεντρωτικό στιγμιότυπο αποφεύγει τις παλιές αναγνώσεις υποενοτήτων');assert.deepEqual(unexpectedGets,[],'η προηγούμενη πορεία και η σύνοψη δεν κάνουν κρυφές πρόσθετες αναγνώσεις');assert.deepEqual(errors,[]);
  await page.screenshot({path:resolve(out,'greek-navigation.png'),fullPage:true});
  writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',scenarios:['one initial full read','no shell/full duplicate','passive refresh deduplication','instant tabs during delayed network','fresh tabs do not refetch','stale tab paints immediately and refreshes in background','fresh data reaches same chart','Back/Forward paint immediately and share stale refresh','old-patient response aborted and ignored'],delayedNetworkMs:3000,tabPaintBudgetMs:200,timings,reads,shells:shells.length,writes,readPosts,mutations,aborted,externalConnections:false},null,2));
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}

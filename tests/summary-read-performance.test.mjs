@@ -67,3 +67,17 @@ test('με 500 επισκέψεις ο αριθμός επαναλαμβανόμ
  assert.equal(calls,4);assert.equal(result.sessions.length,500);assert.equal(result.readPresentation.summary.status,'ready');
 });
 
+
+test('η προηγούμενη πορεία είναι διαθέσιμη ανεξάρτητα από σύνοψη, cache και έντυπα',async()=>{
+ const base=fixture(),prior={id:'60000000-0000-4000-8000-000000000001',tester_id:workspace,patient_id:patient,version:2,period_label:'2024–2025',content:'Προηγούμενη κλινική πορεία με σταθερή παρακολούθηση.',created_at:'2026-10-01T10:00:00Z'};
+ const result=await patientReadBundle(workspace,patient,{bundle:async()=>base,rpc:async name=>{if(name==='demo_prior_course_get')return prior;throw Error('intake unavailable')},request:async()=>{throw Error('cache unavailable')}});
+ assert.deepEqual(result.readPresentation.priorCourse,{status:'ready',record:prior});
+ assert.equal(result.readPresentation.summary.status,'unavailable');assert.equal(result.readPresentation.reportedHistories.status,'unavailable');
+ const empty=await patientReadBundle(workspace,patient,{bundle:async()=>base,rpc:async name=>name==='demo_prior_course_get'?[]:[],request:async()=>[]});
+ assert.deepEqual(empty.readPresentation.priorCourse,{status:'ready',record:null});
+ const foreign=await patientReadBundle(workspace,patient,{bundle:async()=>base,rpc:async name=>name==='demo_prior_course_get'?{...prior,tester_id:'foreign'}:[],request:async()=>[]});
+ assert.equal(foreign.readPresentation.priorCourse.status,'unavailable');
+ assert.doesNotMatch(JSON.stringify(foreign.readPresentation.priorCourse),/σταθερή παρακολούθηση/);
+});
+
+

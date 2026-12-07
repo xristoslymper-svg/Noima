@@ -37,3 +37,8 @@ test('η επισκόπηση διαβάζει μόνο από την απομο
  assert.equal(previewApiAllowed(env,'/api/overview','GET'),true);
  for(const method of ['POST','PUT','PATCH','DELETE'])assert.equal(previewApiAllowed(env,'/api/overview',method),false);
 });
+
+test('η ρητή επανάληψη προηγούμενης πορείας επιτρέπει μόνο απομονωμένη ανάγνωση',()=>{
+ assert.equal(previewApiAllowed(env,'/api/patients/demo/prior-course','GET'),true);
+ for(const method of ['POST','PUT','PATCH','DELETE'])assert.equal(previewApiAllowed(env,'/api/patients/demo/prior-course',method),false);
+});

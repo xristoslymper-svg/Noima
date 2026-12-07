@@ -15,6 +15,7 @@ const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://fixture');res.setHeader('cache-control','no-store');
  if(url.pathname.startsWith('/api/')){
   calls.push({path:url.pathname,method:req.method});
+  if(url.pathname==='/api/patients/demo/prior-course'&&req.method==='GET'){assert.equal(url.searchParams.get('tester'),'10000000-0000-4000-8000-000000000001');assert.equal(url.searchParams.get('patient_id'),'20000000-0000-4000-8000-000000000001');res.setHeader('content-type','application/json');return res.end(JSON.stringify({priorCourse:{id:'60000000-0000-4000-8000-000000000001',tester_id:'10000000-0000-4000-8000-000000000001',patient_id:'20000000-0000-4000-8000-000000000001',version:2,period_label:'2024–2025',content:'Προηγούμενη πορεία για Μαρία: σταθερή παρακολούθηση.',created_at:'2026-10-01T10:00:00Z'}}))}
   if(url.pathname==='/api/clinical/summary'&&req.method==='POST'){await manualGate;res.setHeader('content-type','application/json');return res.end(JSON.stringify(manualPayload))}
   // Any duplicate request incurs real delay and fails closed. Ready content
   // must not depend on these redundant endpoints once the workspace owns it.
@@ -28,8 +29,11 @@ const browser=await chromium.launch();
 try{
  const context=await browser.newContext({viewport:{width:1440,height:1000}});await context.addCookies([{name:'noima-workspace-id',value:'10000000-0000-4000-8000-000000000001',url:origin}]);
  await context.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
- const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.clock.install();
+ const page=await context.newPage(),errors=[];page.on('dialog',dialog=>dialog.accept());page.on('pageerror',e=>errors.push(e.message));await page.clock.install();
  await page.goto(origin);await page.getByText('Λόγοι προσέλευσης: Εργάζεται ως εκπαιδευτικός.',{exact:false}).waitFor();await page.locator('[data-summary-brief]').waitFor();
+ await page.getByText('Προηγούμενη πορεία για Μαρία: σταθερή παρακολούθηση.',{exact:true}).waitFor();
+ const prior=page.getByRole('region',{name:'Προηγούμενη κλινική πορεία',exact:true});
+ await prior.getByRole('button',{name:'Επεξεργασία',exact:true}).click();await prior.getByRole('textbox',{name:'Κλινική πορεία',exact:true}).fill('Σημείωση που παραμένει ανοιχτή και δεν πρέπει να χαθεί.');
  assert.equal(calls.length,0,'η έτοιμη σύνοψη και το ιστορικό δεν περιμένουν δεύτερο API');
  for(let i=0;i<5;i++)await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
  await page.clock.runFor(61_000);assert.equal(calls.length,0,'δεν ξεκινά ανεξάρτητο focus ή χρονόμετρο 60 δευτερολέπτων');
@@ -40,14 +44,23 @@ try{
  await page.getByRole('button',{name:'Ενημέρωση φακέλου',exact:true}).click();
  await page.getByText('Λόγοι προσέλευσης: Νεότερη πληροφορία από τον φάκελο.',{exact:false}).waitFor();await page.waitForTimeout(100);
  assert.equal(calls.filter(c=>c.path==='/api/clinical/summary'&&c.method==='POST').length,1);
+ assert.equal(await prior.getByRole('textbox',{name:'Κλινική πορεία',exact:true}).inputValue(),'Σημείωση που παραμένει ανοιχτή και δεν πρέπει να χαθεί.');
+ await prior.getByText('Υπάρχει νεότερη αποθηκευμένη έκδοση. Το κείμενό σας διατηρήθηκε.',{exact:false}).waitFor();
  manualPayload=await page.evaluate(()=>window.__summaryPerformanceResult);
  manualPayload={...manualPayload,mode:'synthesis',reason:null,card:{...manualPayload.card,synthesized:true},findings:[{key:'verified-manual',origin:'synthesis',label:'Τρέχουσα εικόνα',text:'Η νεότερη επιβεβαιωμένη σύνοψη παραμένει ορατή.',source_ids:[manualPayload.card.sources[0]?.id||'fixture'],attention:false}]};
  releaseManual();await page.getByText('Η νεότερη επιβεβαιωμένη σύνοψη παραμένει ορατή.',{exact:true}).waitFor();assert.equal(calls.length,1);
  await page.getByRole('button',{name:'Άλλος ασθενής',exact:true}).click();await page.getByTestId('patient-name').filter({hasText:'Νίκος'}).waitFor();
  await page.getByText('Λόγοι προσέλευσης: Εργάζεται ως μηχανικός.',{exact:false}).waitFor();
  assert.equal(await page.getByText('Λόγοι προσέλευσης: Νεότερη πληροφορία από τον φάκελο.',{exact:false}).count(),0);
- assert.equal(calls.length,1);assert.equal(await page.getByText('Η νεότερη επιβεβαιωμένη σύνοψη παραμένει ορατή.',{exact:true}).count(),0);assert.deepEqual(errors,[]);
+ assert.equal(calls.length,1);assert.equal(await page.getByText('Η νεότερη επιβεβαιωμένη σύνοψη παραμένει ορατή.',{exact:true}).count(),0);
+ await page.getByText('Προηγούμενη πορεία για Νίκος: σταθερή παρακολούθηση.',{exact:true}).waitFor();assert.equal(await prior.getByRole('textbox',{name:'Κλινική πορεία',exact:true}).count(),0);
+ await page.getByRole('button',{name:'Επιστροφή στον ασθενή',exact:true}).click();
+ await prior.getByRole('textbox',{name:'Κλινική πορεία',exact:true}).waitFor();assert.equal(await prior.getByRole('textbox',{name:'Κλινική πορεία',exact:true}).inputValue(),'Σημείωση που παραμένει ανοιχτή και δεν πρέπει να χαθεί.');
+ await prior.getByRole('button',{name:'Φόρτωση αποθηκευμένης έκδοσης',exact:true}).click();await prior.getByText('Προηγούμενη πορεία για Μαρία: σταθερή παρακολούθηση.',{exact:true}).waitFor();
+ assert.equal(calls.filter(c=>c.path==='/api/patients/demo/prior-course'&&c.method==='GET').length,1,'μόνο η ρητή φόρτωση ζητά δεύτερη ανάγνωση');assert.equal(calls.length,2);assert.deepEqual(errors,[]);
  await page.screenshot({path:resolve(out,'greek-managed-summary.png'),fullPage:true});
- writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',duplicateApiRequests:calls.length-1,explicitGenerationRequests:1,delayedEndpointMs:3000,simulatedPassiveIntervalMs:61000,scenarios:['έτοιμη σύνοψη χωρίς δεύτερο αίτημα','focus και χρονόμετρο χωρίς διπλότυπα','ανανέωση φρέσκων απαντήσεων','ένα αίτημα χειροκίνητης σύνοψης κατά την ανανέωση φακέλου','απομόνωση αλλαγής ασθενή'],externalConnections:false},null,2));
+ writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',duplicateApiRequests:calls.length-2,explicitGenerationRequests:1,explicitPriorReloads:1,delayedEndpointMs:3000,simulatedPassiveIntervalMs:61000,scenarios:['έτοιμη σύνοψη χωρίς δεύτερο αίτημα','focus και χρονόμετρο χωρίς διπλότυπα','ανανέωση φρέσκων απαντήσεων','ένα αίτημα χειροκίνητης σύνοψης κατά την ανανέωση φακέλου','απομόνωση αλλαγής ασθενή','προηγούμενη πορεία χωρίς αρχικό GET','διατήρηση ανοιχτού κειμένου σε νεότερο snapshot','ανάκτηση και ρητή φόρτωση αποθηκευμένης πορείας'],externalConnections:false},null,2));
 }finally{await browser.close();await new Promise(r=>server.close(r))}
+
+
 

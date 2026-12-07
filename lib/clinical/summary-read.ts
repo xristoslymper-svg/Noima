@@ -4,6 +4,7 @@ import {buildClinicalCard} from './clinical-card.ts';
 import {withSummarySources} from './summary-sources.ts';
 import {receivedPatientHistories,type ReceivedHistory} from '../intake/patient-report.ts';
 import {emptyHistory} from '../intake/history.ts';
+import {confirmedPriorCourse,type PriorCourseRecord} from './prior-course-record.ts';
 import {buildSummaryContext,summaryContextHash,summaryReadiness,canonicalSummaryFindings,clinicDay,SUMMARY_POLICY_VERSION,type Finding,type Evidence} from './summary-context.ts';
 
 export type ClinicalSummaryRead={card:ClinicalCard;mode:string;context_hash:string;reason?:string|null;findings?:Finding[];sources?:Evidence[];generated_at?:string;as_of?:string};
@@ -11,6 +12,7 @@ export type PatientReadPresentation={
  version:1;patient_id:string;workspace_id:string;clinical_day:string;
  summary:{status:'ready';data:ClinicalSummaryRead}|{status:'unavailable'};
  reportedHistories:{status:'ready';records:ReceivedHistory[]}|{status:'unavailable'};
+ priorCourse?:{status:'ready';record:PriorCourseRecord|null}|{status:'unavailable'};
 };
 type Reader=(name:string,args:Record<string,unknown>)=>Promise<unknown>;
 type CacheRow={tester_id:string;patient_id:string;context_hash:string;findings:Finding[];sources:Evidence[];generated_at:string;model:string;policy_version:number;updated_at:string};
@@ -48,6 +50,8 @@ export async function patientReadBundle(tester:string,patient:string,reads:{bund
  const [base,priorResult,intakeResult,cacheResult]=await Promise.all([reads.bundle(tester,patient),prior,intake,cached]);
  if(base.patient.id!==patient||base.patient.tester_id!==tester)throw new Error('patient_read_identity_mismatch');
  let bundle=base;
+ let priorCourse:NonNullable<PatientReadPresentation['priorCourse']>={status:'unavailable'};
+ try{const raw=unwrap(priorResult),row=Array.isArray(raw)?raw[0]:raw;priorCourse={status:'ready',record:row?confirmedPriorCourse(row,patient,tester):null}}catch{/* This source has independent availability from synthesis/cache. */}
  let history:PatientReadPresentation['reportedHistories']={status:'unavailable'};
  try{history={status:'ready',records:historySnapshot(unwrap(intakeResult),tester,patient)}}catch{/* Fail this optional source closed; retain the independently verified chart. */}
  let summary:PatientReadPresentation['summary']={status:'unavailable'};
@@ -64,6 +68,8 @@ export async function patientReadBundle(tester:string,patient:string,reads:{bund
   summary={status:'ready',data:await summaryReadResult(bundle,row||null)};
  }catch{/* No stale/foreign synthesis replaces the current chart on source failure. */}
  const clinical_day=clinicDay();
- return {...bundle,readPresentation:{version:1,patient_id:patient,workspace_id:tester,clinical_day,summary,reportedHistories:history}};
+ return {...bundle,readPresentation:{version:1,patient_id:patient,workspace_id:tester,clinical_day,summary,reportedHistories:history,priorCourse}};
 }
+
+
 

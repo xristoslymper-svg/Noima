@@ -25,6 +25,9 @@ export default function AccountSessionBoundary({children}: {children: React.Reac
  const [retry, setRetry] = useState(0);
  const scope = useRef<string | null>(null);
  const pathRef = useRef(path);pathRef.current=path;
+ const verifiedAt = useRef(0),lastHint=useRef<string|null>(null);
+ const verifyRef=useRef<()=>Promise<void>>(async()=>{});
+ const workspaceHint=()=>{try{const raw=document.cookie?.split('; ').find(value=>value.startsWith('noima-workspace-id='));return raw?decodeURIComponent(raw.slice('noima-workspace-id='.length)):null}catch{return null}};
 
  useEffect(() => {
   if(publicPage) return;
@@ -33,9 +36,12 @@ export default function AccountSessionBoundary({children}: {children: React.Reac
   async function check() {
    if(checking || disposed) return;
    checking = true;
+   const hint=workspaceHint();let changedDuringCheck=false;
    try {
     const response = await fetch('/api/pilot', {cache:'no-store', signal:controller.signal});
     if(disposed) return;
+    const responseHint=workspaceHint();
+    if(hint!==responseHint&&(hint!==null||responseHint!==null)){changedDuringCheck=true;return}
     if(response.status === 401) {
      try { clearAccountRecovery(sessionStorage); } catch {}
      window.location.replace('/login?session=expired'); return;
@@ -44,6 +50,8 @@ export default function AccountSessionBoundary({children}: {children: React.Reac
     const data: AccountSession = await response.json();
     if(disposed) return;
     if(!data.user_id) throw new Error('account_unavailable');
+    const currentHint=workspaceHint();
+    if(hint!==currentHint&&(hint!==null||currentHint!==null)){changedDuringCheck=true;return}
     const nextScope = `${data.user_id}:${data.identity?.workspace_id || ''}`;
     if(scope.current !== null && scope.current !== nextScope) {
      try { clearAccountRecovery(sessionStorage); } catch {}
@@ -54,14 +62,14 @@ export default function AccountSessionBoundary({children}: {children: React.Reac
      if(previous && previous !== nextScope) clearAccountRecovery(sessionStorage);
      sessionStorage.setItem(ACCOUNT_SCOPE_KEY, nextScope);
     } catch {}
-    scope.current = nextScope;
+    scope.current = nextScope;verifiedAt.current=Date.now();lastHint.current=currentHint;
     if(!data.identity && pathRef.current !== '/pilot' && pathRef.current !== '/account') {
      window.location.replace('/pilot'); return;
     }
     setAccount(data); setError(false);
    } catch {
     if(!disposed) setError(true);
-   } finally { checking = false; }
+   } finally { checking = false;if(changedDuringCheck&&!disposed)void check(); }
   }
   function visible() { if(document.visibilityState === 'visible') void check(); }
   function changed(event: StorageEvent) {
@@ -70,13 +78,14 @@ export default function AccountSessionBoundary({children}: {children: React.Reac
     window.location.reload();
    }
   }
+  verifyRef.current=check;
   void check();
   window.addEventListener('focus', check);
   window.addEventListener('pageshow', check);
   document.addEventListener('visibilitychange', visible);
   window.addEventListener('storage', changed);
   return () => {
-   disposed = true; controller.abort();
+   disposed = true; controller.abort();verifyRef.current=async()=>{};verifiedAt.current=0;
    window.removeEventListener('focus', check);
    window.removeEventListener('pageshow', check);
    document.removeEventListener('visibilitychange', visible);
@@ -86,6 +95,13 @@ export default function AccountSessionBoundary({children}: {children: React.Reac
  // Keep this account/recovery guard mounted across private routes; route changes
  // alone must not restart its verification or duplicate focus/pageshow checks.
  }, [publicPage, retry]);
+ useEffect(()=>{
+  if(publicPage||!verifiedAt.current)return;
+  const hint=workspaceHint();
+  // Reuse a recent UI identity only. Every clinical API still verifies Auth
+  // and ownership; cookie changes are invalidation hints, never authorization.
+  if(Date.now()-verifiedAt.current>=30000||hint!==lastHint.current&&(hint!==null||lastHint.current!==null))void verifyRef.current();
+ },[path,publicPage]);
 
  if(publicPage) return children;
  if(!account) return <main className="pilot-page"><section className="pilot-card">{error ? <><h1>{t('errors.accountLoad')}</h1><p>{t('errors.checkConnection')}</p><button onClick={() => {setError(false); setRetry(value => value + 1);}}>{t('common.retry')}</button></> : <p role="status">{t('settings.workspaceLoading')}</p>}</section></main>;

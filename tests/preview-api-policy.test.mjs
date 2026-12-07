@@ -27,3 +27,8 @@ test('οι διαδρομές που παρακάμπτουν το withPilot μ�
  for(const method of ['GET','POST'])assert.equal(previewApiAllowed(env,path,method),false);
 });
 
+
+test('ο προέλεγχος επίσκεψης επιτρέπει μόνο ανάγνωση στην απομονωμένη βάση',()=>{
+ assert.equal(previewApiAllowed(env,'/api/patients/demo/visit','GET'),true);
+ for(const method of ['POST','PUT','PATCH','DELETE'])assert.equal(previewApiAllowed(env,'/api/patients/demo/visit',method),false);
+});

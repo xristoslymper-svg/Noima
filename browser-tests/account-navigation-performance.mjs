@@ -24,19 +24,26 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch();
 try{
- const context=await browser.newContext();await context.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
+ const context=await browser.newContext();await context.addCookies([{name:'noima-workspace-id',value:first.identity.workspace_id,url:origin}]);await context.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin+'/patients');assert.equal(await page.getByTestId('clinical-content').count(),0,'η κλινική προβολή περιμένει την πρώτη επαλήθευση');
  await page.getByTestId('clinical-content').waitFor();assert.equal(calls,1);
  for(let i=0;i<4;i++){await page.getByRole('button',{name:'Καρτέλα',exact:true}).click();await page.getByRole('button',{name:'Ημερολόγιο',exact:true}).click();await page.getByRole('button',{name:'Μητρώο',exact:true}).click()}
  assert.equal(calls,1,'οι εσωτερικές μεταβάσεις δεν επαναλαμβάνουν την επαλήθευση λογαριασμού');
+ const bounded=page.waitForResponse(r=>r.url().endsWith('/api/pilot'));
+ await page.evaluate(()=>{const original=Date.now.bind(Date);Date.now=()=>original()+31000});
+ await page.getByRole('button',{name:'Καρτέλα',exact:true}).click();
+ await (await bounded).finished();await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ assert.equal(calls,2,'η ταυτότητα επαληθεύεται ξανά μετά το περιορισμένο διάστημα επαναχρησιμοποίησης');
  await page.evaluate(()=>{sessionStorage.setItem('noima-proposal:previous:section','φανταστική παλιά σημείωση');sessionStorage.setItem('unrelated','keep')});
  account={...first,user_id:'10000000-0000-4000-8000-000000000002',identity:{...first.identity,workspace_id:'30000000-0000-4000-8000-000000000002',full_name:'Γιατρός Β'}};delay=450;
  const navigated=page.waitForNavigation({waitUntil:'domcontentloaded'});
+ await page.evaluate(value=>{document.cookie='noima-workspace-id='+value+'; path=/'},account.identity.workspace_id);
+ await page.getByRole('button',{name:'Ημερολόγιο',exact:true}).click();
  await page.evaluate(()=>{window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('pageshow'));document.dispatchEvent(new Event('visibilitychange'))});
  await navigated;await page.getByTestId('clinical-content').waitFor();
- assert.equal(maxActive,1,'τα ταυτόχρονα συμβάντα ελέγχου συνενώνονται');assert.equal(calls,3,'ένας έλεγχος αλλαγής λογαριασμού και μία επαλήθευση μετά την επαναφόρτωση');
+ assert.equal(maxActive,1,'τα ταυτόχρονα συμβάντα ελέγχου συνενώνονται');assert.equal(calls,4,'πρώτη και περιοδική επαλήθευση, έλεγχος αλλαγής λογαριασμού και επαναφόρτωση');
  assert.deepEqual(await page.evaluate(()=>({old:sessionStorage.getItem('noima-proposal:previous:section'),other:sessionStorage.getItem('unrelated'),scope:sessionStorage.getItem('noima-account-scope')})),{old:null,other:'keep',scope:account.user_id+':'+account.identity.workspace_id});
  assert.deepEqual(errors,[]);await page.screenshot({path:resolve(out,'account-scope.png')});
- writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',privateTransitions:12,navigationAccountReads:1,maxConcurrentChecks:maxActive,changedAccountRecoveryCleared:true},null,2));
+ writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',privateTransitions:12,navigationAccountReads:1,boundedRevalidations:1,maxConcurrentChecks:maxActive,changedAccountRecoveryCleared:true},null,2));
 }finally{await browser.close();await new Promise(r=>server.close(r))}

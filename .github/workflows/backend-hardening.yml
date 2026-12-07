@@ -66,14 +66,19 @@ jobs:
         run: node --experimental-strip-types browser-tests/preview-gateway-concurrency.mjs
         env:
           HARDENING_TEST_DATABASE_URL: postgres://postgres:fixture-only@127.0.0.1:5432/backend_hardening_fixture
-      - run: npx playwright install --with-deps chromium
+      - id: browser_tools
+        run: npx playwright install --with-deps chromium
       - name: Existing Greek patient form, response loss and refresh
+        if: ${{ !cancelled() && steps.browser_tools.outcome == 'success' }}
         run: node browser-tests/patient-create-retry.mjs
       - name: Greek navigation under delayed network
+        if: ${{ !cancelled() && steps.browser_tools.outcome == 'success' }}
         run: node browser-tests/patient-navigation-performance.mjs
       - name: Account navigation and cross-account recovery
+        if: ${{ !cancelled() && steps.browser_tools.outcome == 'success' }}
         run: node browser-tests/account-navigation-performance.mjs
       - name: Shared summary snapshot and manual refresh
+        if: ${{ !cancelled() && steps.browser_tools.outcome == 'success' }}
         run: node browser-tests/summary-read-performance.mjs
       - uses: actions/upload-artifact@v4
         if: always()

@@ -84,6 +84,29 @@ try{
  }finally{await admin.query('rollback')}
  results.push({check:'ενιαία φόρτωση της ίδιας επίσκεψης χωρίς κλείδωμα',passed:true});
 
+ // Scale only inside this disposable GitHub service: 500 more visits and
+ // short notes for the SAME existing patient, using bound fixture values.
+ const beforeScale=await call(actor,workspace,'demo_patient_bundle_get',{p_patient:patient.id,p_on:'2026-12-07'});
+ assert.equal(beforeScale.sessions.length,1);
+ const visitIds=Array.from({length:500},()=>randomUUID());
+ const seeded=await admin.query("insert into public.demo_sessions(id,tester_id,patient_id,session_type,status,started_at) select x.id,$2::uuid,$3::uuid,'follow_up','draft',$4::timestamptz-x.n*interval '1 day' from unnest($1::uuid[]) with ordinality as x(id,n) returning id",[visitIds,workspace,patient.id,'2026-12-07T18:00:00Z']);
+ assert.equal(seeded.rowCount,500);
+ const note='Παρακολούθηση πορείας. Σταθερή λειτουργικότητα και ύπνος.';
+ await admin.query("insert into public.demo_session_sections(tester_id,patient_id,session_id,section_key,content) select $2::uuid,$3::uuid,x.id,'interview',$4::text from unnest($1::uuid[]) as x(id)",[visitIds,workspace,patient.id,note]);
+ const scaleStarted=performance.now();
+ const scaled=await call(actor,workspace,'demo_patient_bundle_get',{p_patient:patient.id,p_on:'2026-12-07'});
+ const scaleElapsedMs=Math.round(performance.now()-scaleStarted);
+ assert.equal(scaled.patient.id,patient.id);assert.equal(scaled.sessions.length,501);
+ assert.equal(new Set(scaled.sessions.map(s=>s.id)).size,501);
+ assert.ok(scaled.sessions.every(s=>s.patient_id===patient.id&&s.tester_id===workspace));
+ assert.equal(scaled.sections.length,beforeScale.sections.length+500);
+ assert.ok(scaled.sections.every(s=>s.patient_id===patient.id&&s.tester_id===workspace));
+ const scaledSections=new Map(scaled.sections.map(s=>[s.session_id,s]));
+ assert.ok(visitIds.every(id=>scaledSections.get(id)?.section_key==='interview'&&scaledSections.get(id)?.content===note));
+ assert.ok(beforeScale.sections.every(previous=>scaled.sections.some(current=>current.id===previous.id&&current.content===previous.content)));
+ assert.ok(scaleElapsedMs<2000,'η ενιαία ανάγνωση των 501 επισκέψεων υπερβαίνει το όριο της απομονωμένης βάσης');
+ results.push({check:'ενιαία ανάγνωση 501 επισκέψεων του ίδιου ασθενή',passed:true,visits:scaled.sessions.length,sections:scaled.sections.length,elapsedMs:scaleElapsedMs,payloadBytes:Buffer.byteLength(JSON.stringify(scaled),'utf8')});
+
  await mkdir('test-results/performance',{recursive:true});await writeFile('test-results/performance/gateway-concurrency.json',JSON.stringify({locale:'el',database:'loopback disposable service',results},null,2));
  console.log(JSON.stringify({locale:'el',results}));
 }finally{await admin.query('rollback');admin.release();await pool.end()}

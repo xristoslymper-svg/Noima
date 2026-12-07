@@ -9,13 +9,18 @@ const out=resolve('test-results/patient-navigation-performance');mkdirSync(out,{
 const original=JSON.parse(readFileSync('browser-tests/fixtures/warm-patient.json','utf8'));
 const first=original.patient.id,second='10000000-0000-4000-8000-000000000007',owner='10000000-0000-4000-8000-000000000001';
 let delay=150,revision=1,active=0,maximumActive=0,aborted=0,writes=0;
-const reads=[],shells=[],timings=[];
+const reads=[],shells=[],timings=[],readPosts=[],mutations=[];
 function chart(patient){
  const copy=JSON.parse(JSON.stringify(original));
  const name=patient===second?'Δανάη':'Ελένη';
  copy.patient={...copy.patient,id:patient,tester_id:owner,first_name:name,last_name:revision===1?'Δοκιμή':revision===3?'Νεότερη ενημέρωση':'Ενημέρωση',updated_at:'2030-01-01T00:00:'+String(revision).padStart(2,'0')+'Z'};
  for(const value of Object.values(copy))if(Array.isArray(value))for(const row of value){if(row&&typeof row==='object'){if('patient_id'in row)row.patient_id=patient;if('tester_id'in row)row.tester_id=owner}}
  if(copy.history)copy.history.patient_id=patient;
+ // Match the consolidated runtime response. Passive child panels consume the
+ // same verified patient/workspace/day snapshot instead of their legacy reads.
+ copy.readPresentation={version:1,patient_id:patient,workspace_id:owner,
+  clinical_day:new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Athens',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),
+  summary:{status:'unavailable'},reportedHistories:{status:'ready',records:[]}};
  return copy;
 }
 await build({entryPoints:['browser-tests/patient-navigation-performance-fixture.tsx'],bundle:true,outfile:resolve(out,'fixture.js'),jsx:'automatic',define:{'process.env':'{}','process.env.NODE_ENV':'"production"','process.env.NEXT_PUBLIC_NOIMA_MOBILE_V2':'"0"'},alias:{'@':process.cwd()},loader:{'.module.css':'local-css'},plugins:[{name:'fixture-navigation',setup(b){
@@ -26,7 +31,17 @@ const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://fixture');res.setHeader('cache-control','no-store');
  if(url.pathname.startsWith('/api/')){
   res.setHeader('content-type','application/json');
-  if(req.method!=='GET'){writes++;res.statusCode=500;return res.end(JSON.stringify({error:'Η δοκιμή δεν επιτρέπει εγγραφές.'}))}
+  if(req.method!=='GET'){
+   let raw='';for await(const chunk of req)raw+=chunk;
+   let body={};try{body=JSON.parse(raw)}catch{}
+   // The existing intake list contract is POST but does not mutate records.
+   // Keep its classification explicit; every other unexpected POST fails.
+   if(req.method==='POST'&&url.pathname==='/api/intake'&&body.action==='list'){
+    readPosts.push({path:url.pathname,action:body.action});return res.end(JSON.stringify({intakes:[]}));
+   }
+   writes++;mutations.push({method:req.method,path:url.pathname,action:body.action||null});
+   res.statusCode=500;return res.end(JSON.stringify({error:'Η δοκιμή δεν επιτρέπει εγγραφές.'}));
+  }
   if(url.pathname==='/api/patients/demo/runtime'){
    const patient=url.searchParams.get('patient'),snapshot=chart(patient);reads.push({patient,revision});
    active++;maximumActive=Math.max(maximumActive,active);let settled=false;
@@ -96,9 +111,31 @@ try{
  await page.locator('.patient-hero h1').filter({hasText:'Ελένη Νεότερη ενημέρωση'}).waitFor();
  const refreshedCount=reads.length;
  await timedTab('Στοιχεία & ιστορικό');assert.equal(reads.length,refreshedCount,'η φρέσκια καρτέλα δεν ξαναδιαβάζει τον φάκελο');
+ // Back/Forward use the same bounded refresh policy and keep paint immediate.
+ await page.evaluate(()=>{const previousNow=Date.now.bind(Date);Date.now=()=>previousNow()+31000});
+ revision=4;const beforeHistory=reads.length;
+ const timedHistory=async(direction,label)=>{
+  const elapsed=await page.evaluate(async({direction,label})=>{
+   const started=performance.now();history[direction]();
+   for(;;){
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    const button=[...document.querySelectorAll('nav[aria-label="Καρτέλες φακέλου"] > button')].find(node=>node.textContent.trim()===label);
+    if(button?.getAttribute('aria-current')==='page')return performance.now()-started;
+    if(performance.now()-started>1000)throw new Error('Η πλοήγηση ιστορικού περιμένει την πλήρη ανάγνωση.');
+   }
+  },{direction,label});
+  assert.ok(elapsed<200,direction+': '+elapsed.toFixed(1)+'ms με εκκρεμή απόκριση 3000ms');
+  timings.push({tab:direction+'/'+label,elapsedMs:elapsed});
+ };
+ await timedHistory('back','Θεραπευτικό πλάνο');
+ for(let i=0;i<100&&reads.length===beforeHistory;i++)await new Promise(resolve=>setTimeout(resolve,10));
+ assert.equal(reads.length,beforeHistory+1);
+ await timedHistory('forward','Στοιχεία & ιστορικό');
+ assert.equal(reads.length,beforeHistory+1,'Back και Forward μοιράζονται την εκκρεμή ανανέωση');
+ await page.locator('.patient-hero h1').filter({hasText:'Ελένη Ενημέρωση'}).waitFor();
  // A superseded response from another patient must never replace the new chart.
  await page.getByRole('navigation',{name:'Καρτέλες φακέλου'}).getByRole('button',{name:'Σύνοψη',exact:true}).click();
- delay=3000;revision=4;const beforeSwitch=reads.length;
+ delay=3000;revision=5;const beforeSwitch=reads.length;
  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
  for(let i=0;i<100&&reads.length===beforeSwitch;i++)await new Promise(resolve=>setTimeout(resolve,10));
  assert.equal(reads.length,beforeSwitch+1);
@@ -107,8 +144,9 @@ try{
  await new Promise(resolve=>setTimeout(resolve,3100));
  assert.equal(await page.locator('.patient-hero h1').innerText(),'Δανάη Ενημέρωση');
  assert.ok(aborted>=1,'η παλιά ανάγνωση ακυρώθηκε κατά την αλλαγή ασθενή');
- assert.equal(shells.length,0);assert.equal(writes,0);assert.deepEqual(errors,[]);
+ assert.equal(shells.length,0);assert.deepEqual(mutations,[],'καμία απρόσμενη κλινική εγγραφή');assert.equal(writes,0);
+ assert.deepEqual(readPosts,[],'το συγκεντρωτικό στιγμιότυπο αποφεύγει τις παλιές αναγνώσεις υποενοτήτων');assert.deepEqual(errors,[]);
  await page.screenshot({path:resolve(out,'greek-navigation.png'),fullPage:true});
- writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',scenarios:['one initial full read','no shell/full duplicate','passive refresh deduplication','instant tabs during delayed network','fresh tabs do not refetch','stale tab paints immediately and refreshes in background','fresh data reaches same chart','old-patient response aborted and ignored'],delayedNetworkMs:3000,tabPaintBudgetMs:200,timings,reads,shells:shells.length,writes,aborted,externalConnections:false},null,2));
+ writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',scenarios:['one initial full read','no shell/full duplicate','passive refresh deduplication','instant tabs during delayed network','fresh tabs do not refetch','stale tab paints immediately and refreshes in background','fresh data reaches same chart','Back/Forward paint immediately and share stale refresh','old-patient response aborted and ignored'],delayedNetworkMs:3000,tabPaintBudgetMs:200,timings,reads,shells:shells.length,writes,readPosts,mutations,aborted,externalConnections:false},null,2));
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
 

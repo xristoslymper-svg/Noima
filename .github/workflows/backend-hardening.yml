@@ -5,6 +5,11 @@ on:
   pull_request:
     paths:
       - 'app/patients/new/**'
+      - 'components/patients/**'
+      - 'components/AccountSessionBoundary.tsx'
+      - 'lib/clinical/summary*'
+      - 'browser-tests/*performance*'
+      - 'tests/*performance*'
       - 'app/api/patients/demo/**'
       - 'lib/patients/**'
       - 'lib/pilot/**'
@@ -57,12 +62,27 @@ jobs:
         run: node --experimental-strip-types browser-tests/backend-hardening-concurrency.mjs
         env:
           HARDENING_TEST_DATABASE_URL: postgres://postgres:fixture-only@127.0.0.1:5432/backend_hardening_fixture
+      - name: Parallel preview reads and first identity races
+        run: node --experimental-strip-types browser-tests/preview-gateway-concurrency.mjs
+        env:
+          HARDENING_TEST_DATABASE_URL: postgres://postgres:fixture-only@127.0.0.1:5432/backend_hardening_fixture
       - run: npx playwright install --with-deps chromium
       - name: Existing Greek patient form, response loss and refresh
         run: node browser-tests/patient-create-retry.mjs
+      - name: Greek navigation under delayed network
+        run: node browser-tests/patient-navigation-performance.mjs
+      - name: Account navigation and cross-account recovery
+        run: node browser-tests/account-navigation-performance.mjs
+      - name: Shared summary snapshot and manual refresh
+        run: node browser-tests/summary-read-performance.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: greek-backend-hardening-evidence
-          path: test-results/patient-create-retry/
+          path: |
+            test-results/patient-create-retry/
+            test-results/patient-navigation-performance/
+            test-results/account-navigation-performance/
+            test-results/summary-read-performance/
+            test-results/performance/
           retention-days: 7

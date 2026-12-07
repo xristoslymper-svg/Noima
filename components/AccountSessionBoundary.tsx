@@ -24,6 +24,7 @@ export default function AccountSessionBoundary({children}: {children: React.Reac
  const [error, setError] = useState(false);
  const [retry, setRetry] = useState(0);
  const scope = useRef<string | null>(null);
+ const pathRef = useRef(path);pathRef.current=path;
 
  useEffect(() => {
   if(publicPage) return;
@@ -54,7 +55,7 @@ export default function AccountSessionBoundary({children}: {children: React.Reac
      sessionStorage.setItem(ACCOUNT_SCOPE_KEY, nextScope);
     } catch {}
     scope.current = nextScope;
-    if(!data.identity && path !== '/pilot' && path !== '/account') {
+    if(!data.identity && pathRef.current !== '/pilot' && pathRef.current !== '/account') {
      window.location.replace('/pilot'); return;
     }
     setAccount(data); setError(false);
@@ -81,7 +82,10 @@ export default function AccountSessionBoundary({children}: {children: React.Reac
    document.removeEventListener('visibilitychange', visible);
    window.removeEventListener('storage', changed);
   };
- }, [path, publicPage, retry]);
+ // Protected APIs and navigation middleware still authorize every operation.
+ // Keep this account/recovery guard mounted across private routes; route changes
+ // alone must not restart its verification or duplicate focus/pageshow checks.
+ }, [publicPage, retry]);
 
  if(publicPage) return children;
  if(!account) return <main className="pilot-page"><section className="pilot-card">{error ? <><h1>{t('errors.accountLoad')}</h1><p>{t('errors.checkConnection')}</p><button onClick={() => {setError(false); setRetry(value => value + 1);}}>{t('common.retry')}</button></> : <p role="status">{t('settings.workspaceLoading')}</p>}</section></main>;

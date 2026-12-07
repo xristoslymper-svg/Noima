@@ -16,7 +16,7 @@ test('ο προσαρμογέας στέλνει μόνο την επαληθε�
  assert.deepEqual(result,[{id:'ασθενής'}]);assert.equal(captured.url,env.NOIMA_PREVIEW_SUPABASE_URL+'/rest/v1/rpc/preview_clinical_gateway');
  assert.equal(captured.body.p_actor,actor);assert.equal(captured.body.p_workspace,workspace);assert.equal(captured.body.p_operation,'read');
  assert.equal(captured.init.headers.Authorization,undefined);assert.equal(captured.init.cache,'no-store');
- assert.equal(captured.body.p_args.table,'demo_patients');assert.deepEqual(captured.body.p_args.filters,[]);
+ assert.equal(captured.body.p_args.table,'demo_patients');assert.deepEqual(captured.body.p_args.filters,[]);assert.deepEqual(captured.body.p_args.projection,['id','first_name']);
 });
 test('ο προσαρμογέας απορρίπτει ξένο χώρο, αυθαίρετη SQL και μη επιτρεπόμενες ενέργειες',()=>{
  const post=body=>({method:'POST',body:JSON.stringify(body)});
@@ -25,3 +25,12 @@ test('ο προσαρμογέας απορρίπτει ξένο χώρο, αυθ
  assert.throws(()=>previewOperation('rpc/demo_patient_create_retry',post({p_actor:actor}),workspace),/invalid_preview_arguments/);
  assert.throws(()=>previewOperation('demo_patients?tester_id=eq.'+actor,{},workspace),/workspace_mismatch/);
 });
+
+test('η προβολή περιορίζει το περιεχόμενο χωρίς να δέχεται εκφράσεις SQL',()=>{
+ const path='demo_patients?tester_id=eq.'+workspace;
+ assert.deepEqual(previewOperation(path+'&select=id,first_name,id',{},workspace).args.projection,['id','first_name']);
+ assert.equal(previewOperation(path+'&select=*',{},workspace).args.projection,undefined);
+ for(const select of ['id,*','id,,first_name','id;delete','id.name','id:secret','count()',''])assert.throws(()=>previewOperation(path+'&select='+encodeURIComponent(select),{},workspace),/invalid_preview_projection/);
+ for(const name of ['demo_prior_course_get','demo_intake_list'])assert.equal(previewOperation('rpc/'+name,{method:'POST',body:JSON.stringify({p_tester:workspace,p_patient:actor})},workspace).operation,name);
+});
+

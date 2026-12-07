@@ -64,6 +64,9 @@ export default function PatientWorkspace({patientRef,previewBundle}:{patientRef:
  const navigationSequence=useRef(0);
  const startingRef=useRef(false);
  const shellLoadSequence=useRef(0);const fullLoadSequence=useRef(0);
+ const lastFullReadAt=useRef(0);
+ const shellFlight=useRef<{patient:string;owner:string;controller:AbortController;promise:Promise<PatientBundle|null>}|null>(null);
+ const fullFlight=useRef<{patient:string;owner:string;controller:AbortController;promise:Promise<PatientBundle|null>}|null>(null);
  const activePatientRef=useRef(patientRef);activePatientRef.current=patientRef;
  const [contextReady,setContextReady]=useState(false); const [visitId,setVisitId]=useState<string|null>(null); const [visitType,setVisitType]=useState<'initial_assessment'|'follow_up'>('initial_assessment'); const [bundle,setBundleState]=useState<PatientBundle|null>(null); const [loading,setLoading]=useState(true); const [error,setError]=useState(''); const [tab,setTabState]=useState<Tab>('summary'); const [mobileNav,setMobileNav]=useMobileNavigation(); const [starting,setStarting]=useState(false);
  const bundleRef=useRef<PatientBundle|null>(null);
@@ -71,33 +74,50 @@ export default function PatientWorkspace({patientRef,previewBundle}:{patientRef:
  const [measurementsOpen,setMeasurementsOpen]=useState(false);
  const [selectedAssessmentId,setSelectedAssessmentId]=useState<string|null>(null);
  const [recordNotice,setRecordNotice]=useState(''); const [appointmentChoices,setAppointmentChoices]=useState<PatientBundle['appointments']>([]);
- async function loadShell(){
-  if(previewBundle){setBundle(previewBundle);setLoading(false);return previewBundle}
-  const requestedPatient=patientRef,sequence=++shellLoadSequence.current;
-  try{
-   const response=await fetch('/api/patients/demo/visit?tester='+getDemoTesterId()+'&patient='+encodeURIComponent(requestedPatient),{cache:'no-store'});
-   const data=await response.json();if(activePatientRef.current!==requestedPatient||sequence!==shellLoadSequence.current)return null;
-   if(!response.ok)throw new Error(data.error||t('errors.recordLoad'));
-   assertRecordIdentity(data.bundle,requestedPatient);const fresh=reconcileRecord(bundleRef.current,data.bundle,'shell');setBundle(fresh);setLoading(false);return fresh;
-  }catch(cause){if(activePatientRef.current===requestedPatient&&sequence===shellLoadSequence.current)setError(cause instanceof Error?cause.message:t('errors.recordLoad'));return null}
+ // Shell reads are reserved for explicit visit-start preflight. The ordinary
+ // workspace open needs a single complete read, not two overlapping snapshots.
+ function loadShell():Promise<PatientBundle|null>{
+  if(previewBundle){setBundle(previewBundle);setLoading(false);return Promise.resolve(previewBundle)}
+  shellFlight.current?.controller.abort();
+  const requestedPatient=patientRef,owner=getDemoTesterId(),sequence=++shellLoadSequence.current,controller=new AbortController();
+  const flight={patient:requestedPatient,owner,controller,promise:Promise.resolve(null as PatientBundle|null)};shellFlight.current=flight;
+  const current=()=>!controller.signal.aborted&&activePatientRef.current===requestedPatient&&getDemoTesterId()===owner&&sequence===shellLoadSequence.current;
+  flight.promise=(async()=>{
+   try{
+    const response=await fetch('/api/patients/demo/visit?tester='+owner+'&patient='+encodeURIComponent(requestedPatient),{cache:'no-store',signal:controller.signal});
+    const data=await response.json();if(!current())return null;
+    if(!response.ok)throw new Error(data.error||t('errors.recordLoad'));
+    assertRecordIdentity(data.bundle,requestedPatient);const fresh=reconcileRecord(bundleRef.current,data.bundle,'shell');setBundle(fresh);setLoading(false);return fresh;
+   }catch(cause){if(current())setError(cause instanceof Error?cause.message:t('errors.recordLoad'));return null}
+   finally{if(shellFlight.current===flight)shellFlight.current=null}
+  })();return flight.promise;
  }
- async function load(){
-  if(previewBundle){setBundle(previewBundle);setContextReady(true);setLoading(false);setError('');return previewBundle}
-  const requestedPatient=patientRef,sequence=++fullLoadSequence.current;
-  try{
-   const response=await fetch('/api/patients/demo/runtime?tester='+getDemoTesterId()+'&patient='+encodeURIComponent(requestedPatient),{cache:'no-store'});
-   const data=await response.json();if(activePatientRef.current!==requestedPatient||sequence!==fullLoadSequence.current)return null;
-   if(!response.ok)throw new Error(data.error||t('errors.recordLoad'));
-   assertRecordIdentity(data.bundle,requestedPatient);const fresh=reconcileRecord(bundleRef.current,data.bundle);setBundle(fresh);setContextReady(true);setError('');return fresh;
-  }catch(cause){if(activePatientRef.current===requestedPatient&&sequence===fullLoadSequence.current)setError(cause instanceof Error?cause.message:t('errors.patientTabLoad'));return null}
-  finally{if(activePatientRef.current===requestedPatient&&sequence===fullLoadSequence.current)setLoading(false)}
+ // Explicit reload callbacks follow writes, so they replace an older read.
+ // Passive refreshes instead share the request already in flight.
+ function load(replace=true):Promise<PatientBundle|null>{
+  if(previewBundle){setBundle(previewBundle);lastFullReadAt.current=Date.now();setContextReady(true);setLoading(false);setError('');return Promise.resolve(previewBundle)}
+  const requestedPatient=patientRef,owner=getDemoTesterId(),pending=fullFlight.current;
+  if(!replace&&pending&&pending.patient===requestedPatient&&pending.owner===owner&&!pending.controller.signal.aborted)return pending.promise;
+  pending?.controller.abort();
+  const sequence=++fullLoadSequence.current,controller=new AbortController();
+  const flight={patient:requestedPatient,owner,controller,promise:Promise.resolve(null as PatientBundle|null)};fullFlight.current=flight;
+  const current=()=>!controller.signal.aborted&&activePatientRef.current===requestedPatient&&getDemoTesterId()===owner&&sequence===fullLoadSequence.current;
+  flight.promise=(async()=>{
+   try{
+    const response=await fetch('/api/patients/demo/runtime?tester='+owner+'&patient='+encodeURIComponent(requestedPatient),{cache:'no-store',signal:controller.signal});
+    const data=await response.json();if(!current())return null;
+    if(!response.ok)throw new Error(data.error||t('errors.recordLoad'));
+    assertRecordIdentity(data.bundle,requestedPatient);const fresh=reconcileRecord(bundleRef.current,data.bundle);setBundle(fresh);lastFullReadAt.current=Date.now();setContextReady(true);setError('');return fresh;
+   }catch(cause){if(current())setError(cause instanceof Error?cause.message:t('errors.patientTabLoad'));return null}
+   finally{if(current())setLoading(false);if(fullFlight.current===flight)fullFlight.current=null}
+  })();return flight.promise;
  }
  function applyLocation(search:string){const location=workspaceLocation(search);if(previewBundle&&location.tab==='record'){setTabState('summary');rememberBackground('summary');setVisitId(null);return;}setMeasurementsOpen(workspaceMeasurementsRequested(search));setSelectedAssessmentId(workspaceSelectedAssessment(search));setPendingStart(null);setAppointmentChoices([]);setCompletedJourney(null);rememberBackground(location.tab);setTabState(location.tab);setVisitId(location.sessionId)}
  function applyTab(next:Tab,sessionId?:string|null,options:{clearAppointment?:boolean}={}){if(next==='record')setRecordNotice('');setMeasurementsOpen(false);setSelectedAssessmentId(null);setError('');setPendingStart(null);setAppointmentChoices([]);setCompletedJourney(null);const selected=sessionId===undefined?visitId:sessionId;setVisitId(selected||null);rememberBackground(next);setTabState(next);const search=workspaceTransitionSearch(window.location.search,next,selected,options);const target=window.location.pathname+search+window.location.hash;const current=window.location.pathname+window.location.search+window.location.hash;if(target!==current){historyIndex.current++;window.history.pushState({...window.history.state,noimaPatientIndex:historyIndex.current},'',target)}currentUrl.current=window.location.href}
  historyRead.current=async()=>{if(restoringHistory.current){restoringHistory.current=false;return}const targetIndex=window.history.state?.noimaPatientIndex;const sequence=++navigationSequence.current;const target=window.location.href;try{await beforeNavigate.current?.();if(sequence!==navigationSequence.current)return;const targetSearch=new URL(target).search;if(sequence!==navigationSequence.current)return;applyLocation(targetSearch);if(typeof targetIndex==='number')historyIndex.current=targetIndex;currentUrl.current=target}catch(cause){if(sequence!==navigationSequence.current)return;setError(cause instanceof Error?cause.message:'Δεν αποθηκεύτηκε η μη ολοκληρωμένη καταγραφή.');if(typeof targetIndex==='number'&&targetIndex!==historyIndex.current){restoringHistory.current=true;window.history.go(historyIndex.current-targetIndex)}else window.history.replaceState({...window.history.state,noimaPatientIndex:historyIndex.current},'',currentUrl.current)}};
- useEffect(()=>{navigationSequence.current++;shellLoadSequence.current++;fullLoadSequence.current++;visitBeforeNavigate.current=null;sectionBeforeNavigate.current=null;setBundle(null);setContextReady(false);setVisitId(null);setTabState('summary');rememberBackground('summary');setError('');setRecordNotice('');setLoading(true);currentUrl.current=window.location.href;historyIndex.current=window.history.state?.noimaPatientIndex??0;window.history.replaceState({...window.history.state,noimaPatientIndex:historyIndex.current},'',currentUrl.current);applyLocation(window.location.search);void loadShell();void load();const read=()=>{void historyRead.current()};window.addEventListener('popstate',read);return()=>window.removeEventListener('popstate',read)},[patientRef]);
- useEffect(()=>{const refresh=()=>{if(document.visibilityState==='visible'&&['summary','history'].includes(tab))void load()};const timer=setInterval(refresh,30000);window.addEventListener('focus',refresh);return()=>{clearInterval(timer);window.removeEventListener('focus',refresh)}},[patientRef,tab]);
- async function setTab(next:Tab,sessionId?:string|null){if(previewBundle&&next==='record'){setError(t('patients.syntheticReadOnlyVisit'));return false;}if(next==='record'&&sessionId===undefined&&!visitId){const open=bundle?.sessions.filter(s=>s.status==='draft')||[];sessionId=open.length===1?open[0].id:null}const sequence=++navigationSequence.current;try{await beforeNavigate.current?.()}catch(cause){if(sequence===navigationSequence.current)setError(cause instanceof Error?cause.message:t('errors.changesSave'));return false}if(sequence!==navigationSequence.current)return false;if(next!=='record'&&!await load())return false;if(sequence!==navigationSequence.current)return false;applyTab(next,sessionId);if(!sessionId)window.scrollTo({top:0});return true}
+ useEffect(()=>{navigationSequence.current++;shellLoadSequence.current++;fullLoadSequence.current++;visitBeforeNavigate.current=null;sectionBeforeNavigate.current=null;lastFullReadAt.current=0;setBundle(null);setContextReady(false);setVisitId(null);setTabState('summary');rememberBackground('summary');setError('');setRecordNotice('');setLoading(true);currentUrl.current=window.location.href;historyIndex.current=window.history.state?.noimaPatientIndex??0;window.history.replaceState({...window.history.state,noimaPatientIndex:historyIndex.current},'',currentUrl.current);applyLocation(window.location.search);void load(false);const read=()=>{void historyRead.current()};window.addEventListener('popstate',read);return()=>{window.removeEventListener('popstate',read);shellFlight.current?.controller.abort();fullFlight.current?.controller.abort();shellFlight.current=null;fullFlight.current=null;}},[patientRef]);
+ useEffect(()=>{const refresh=()=>{if(document.visibilityState==='visible'&&['summary','history'].includes(tab))void load(false)};const timer=setInterval(refresh,30000);window.addEventListener('focus',refresh);return()=>{clearInterval(timer);window.removeEventListener('focus',refresh)}},[patientRef,tab]);
+ async function setTab(next:Tab,sessionId?:string|null){if(previewBundle&&next==='record'){setError(t('patients.syntheticReadOnlyVisit'));return false;}if(next==='record'&&sessionId===undefined&&!visitId){const open=bundle?.sessions.filter(s=>s.status==='draft')||[];sessionId=open.length===1?open[0].id:null}const sequence=++navigationSequence.current;try{await beforeNavigate.current?.()}catch(cause){if(sequence===navigationSequence.current)setError(cause instanceof Error?cause.message:t('errors.changesSave'));return false}if(sequence!==navigationSequence.current)return false;applyTab(next,sessionId);if(next!=='record'&&(!contextReady||error||Date.now()-lastFullReadAt.current>=30000))void load(false);if(!sessionId)window.scrollTo({top:0});return true}
 
  async function closeRecord(){await setTab(backgroundTabRef.current)}
  async function showMeasurements(assessmentId?:string){if(!await setTab('treatment'))return;const search=workspaceMeasurementSearch(window.location.search,assessmentId);window.history.replaceState({...window.history.state},'',window.location.pathname+search+window.location.hash);currentUrl.current=window.location.href;setSelectedAssessmentId(assessmentId||null);setMeasurementsOpen(true)}
@@ -123,7 +143,7 @@ export default function PatientWorkspace({patientRef,previewBundle}:{patientRef:
    const operationKey=visitStartKey(getDemoTesterId(),activeBundle.patient.id,sessionType,appointment?.id);
    const requestId=visitStartRequest(sessionStorage,operationKey,()=>crypto.randomUUID());
    const result=await demoPost({action:'start_session',patient_id:activeBundle.patient.id,session_type:sessionType,appointment_id:appointment?.id||null,request_id:requestId}) as {session?:{id?:string}};
-   fullLoadSequence.current++;
+   fullLoadSequence.current++;fullFlight.current?.controller.abort();
    setAppointmentChoices([]);const id=result.session?.id;if(!id)throw new Error(t('errors.visitMissingResponse'));
    if(teleconsultation){sessionStorage.removeItem(operationKey);window.location.assign('/teleconsultations?patient='+encodeURIComponent(activeBundle.patient.id)+'&session='+encodeURIComponent(id));return}
    const shell=await loadShell();if(!shell)throw new Error(t('visits.createdRefreshFailed'));sessionStorage.removeItem(operationKey);navigationSequence.current++;applyTab('record',id,{clearAppointment:true});void load();
@@ -134,7 +154,7 @@ export default function PatientWorkspace({patientRef,previewBundle}:{patientRef:
   const current=bundleRef.current;
   if(!current||current.patient.id!==activePatientRef.current)throw new Error(t('errors.recordChangedFinalizing'));
   confirmedCompletion(session,session.id,current.patient.id);
-  shellLoadSequence.current++;fullLoadSequence.current++;navigationSequence.current++;setRecordNotice('');
+  shellLoadSequence.current++;fullLoadSequence.current++;shellFlight.current?.controller.abort();fullFlight.current?.controller.abort();navigationSequence.current++;setRecordNotice('');
   setBundle(reconcileRecord(current,{...current,sessions:current.sessions.map(row=>row.id===session.id?session:row)}));
   const fresh=await load();if(!fresh)throw new Error(t('visits.finalizedRefreshFailed'));
   confirmedCompletion(fresh.sessions.find(row=>row.id===session.id),session.id,current.patient.id);
@@ -171,4 +191,5 @@ function Nav({active,onClick,icon,label,badge}:{active:boolean;onClick:()=>void;
 
  const [documentLocale,setDocumentLocale]=useState<Locale>('el');
 return <button aria-current={active?'page':undefined} onClick={onClick}><span className={journeyStyles.tabIcon} aria-hidden="true">{icon}</span><span className={journeyStyles.tabLabel}>{ui(label)}</span>{badge&&<i>{badge}</i>}</button>}
+
 

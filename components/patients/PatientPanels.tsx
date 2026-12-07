@@ -90,7 +90,7 @@ const historyFields=[['psychiatric_history',t('history.psychiatric')],['medical_
    })}</dl>
    {patientState&&<div role={patientState==='Αποθηκεύτηκε'?'status':'alert'} className={patientState==='Αποθηκεύτηκε'?'save-state ok':'save-state error'}>{ui(patientState)}</div>}
   </section>
-  <section id={sectionId+'-reported'} className={readingStyles.anchor} aria-label={t('current.m035')}><PatientReportedHistory patientId={bundle.patient.id}/></section>
+  <section id={sectionId+'-reported'} className={readingStyles.anchor} aria-label={t('current.m035')}><PatientReportedHistory patientId={bundle.patient.id} snapshot={bundle.readPresentation} reload={reload}/></section>
   <section id={sectionId+'-notes'} className={readingStyles.anchor}><details className="patient-doctor-notes">
    <summary>{t('history.clinicalNotesTitle')} <span>{historyFields.some(([key])=>values[key]?.trim())?t('clinical.entryExists'):t('common.optionalPlural')}</span></summary>
    <p className="patient-reported-muted">{t('history.sharedNotesHelp')}</p>
@@ -216,3 +216,4 @@ export function MedicationModal({bundle,onClose,onSaved,sessionId,initialMode,in
   <footer className="entry-footer"><button onClick={safeClose}>{t('common.cancel')}</button><button className="entry-primary" onClick={()=>void save().catch(()=>{})} disabled={saving}><Check size={15}/>{saving?t('common.saving'):t('common.save')}</button></footer>
  </section></div>
 }
+

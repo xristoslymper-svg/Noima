@@ -18,17 +18,20 @@ export type DemoHistory = { patient_id:string; psychiatric_history:string; medic
 export type DemoMedication = { plan_version:number; id:string; patient_id:string; medication_name:string; dose:number; unit:string; frequency:string; effective_from:string; started_at:string; ended_at:string|null; status:string; notes:string; updated_at:string };
 export type DemoMedicationEvent = { id:string; patient_id:string; medication_id:string; session_id:string|null; event_type:string; previous_state:Record<string,unknown>|null; new_state:Record<string,unknown>|null; reason:string; effective_on:string; created_at:string };
 export type DemoMedicationSideEffect = { id:string; patient_id:string; medication_id:string; session_id:string|null; effect_text:string; severity:'mild'|'moderate'|'severe'; impact:string; noted_on:string; resolved_on:string|null; note:string; created_at:string; updated_at:string };
-export type PatientBundle = { contextRevisions?:ContextRevision[]; clinical_day?:string; patient:DemoPatient; sessions:DemoSession[]; sections:DemoSection[]; risks:DemoRisk[]; history:DemoHistory|null; medications:DemoMedication[]; medicationEvents:DemoMedicationEvent[]; medicationSideEffects:DemoMedicationSideEffect[]; medicationRevisions:{event_id:string;replacement_id:string|null;reason:string;created_at:string}[]; proposals:ClinicalProposal[]; addenda:Addendum[]; corrections:StructuredCorrection[]; assessments:Assessment[]; appointments:{id:string;session_id:string|null;appointment_type:string;scheduled_start:string;scheduled_end:string;status:string}[] };
+export type PatientBundle = { readPresentation?:import('../clinical/summary-read').PatientReadPresentation; contextRevisions?:ContextRevision[]; clinical_day?:string; patient:DemoPatient; sessions:DemoSession[]; sections:DemoSection[]; risks:DemoRisk[]; history:DemoHistory|null; medications:DemoMedication[]; medicationEvents:DemoMedicationEvent[]; medicationSideEffects:DemoMedicationSideEffect[]; medicationRevisions:{event_id:string;replacement_id:string|null;reason:string;created_at:string}[]; proposals:ClinicalProposal[]; addenda:Addendum[]; corrections:StructuredCorrection[]; assessments:Assessment[]; appointments:{id:string;session_id:string|null;appointment_type:string;scheduled_start:string;scheduled_end:string;status:string}[] };
 
 function configured(){ if(!URL || !KEY) throw new Error('demo_runtime_not_configured'); }
 export async function request(path:string, init:RequestInit={}){
-  if(isolatedPreviewRequired(process.env))return isolatedClinicalRequest(path,init,pilotScope.getStore(),process.env);
+  const stats=pilotScope?.getStore?.()?.readStats,started=Date.now();
+  try{
+  if(isolatedPreviewRequired(process.env))return await isolatedClinicalRequest(path,init,pilotScope.getStore(),process.env);
   configured();
   const response=await fetch(`${URL}/rest/v1/${path}`,{...init,headers:{...headers(),...(init.headers||{})},cache:'no-store'});
   const text=await response.text();
   let data:unknown=null; try{data=text?JSON.parse(text):null}catch{data=text}
   if(!response.ok){const message=typeof data==='object'&&data&&'message' in data?String((data as {message?:unknown}).message):`demo_http_${response.status}`;throw new Error(message)}
   return data;
+  }finally{if(stats){stats.calls++;stats.elapsedMs+=Date.now()-started}}
 }
 export async function rpc(name:string,args:Record<string,unknown>){return request(`rpc/${name}`,{method:'POST',body:JSON.stringify(args)})}
 const rows=<T>(value:unknown):T[]=>Array.isArray(value)?value as T[]:value?[value as T]:[];
@@ -41,7 +44,7 @@ export async function listPatientRows(tester:string){
  // Bootstrap must finish first; the five scoped reads are independent.
  const [patientData,sessionData,appointmentData,sectionData,correctionData]=await Promise.all([
   request(`demo_patients?select=*&tester_id=eq.${tid}&order=updated_at.desc`),
-  request(`demo_sessions?select=*&tester_id=eq.${tid}&order=started_at.desc`),
+  request(`demo_sessions?select=id,patient_id,status,session_type,started_at,completed_at,version,updated_at&tester_id=eq.${tid}&order=started_at.desc`),
   request(`demo_calendar_events?select=id,patient_id,session_id,scheduled_start,scheduled_end,status&tester_id=eq.${tid}&order=scheduled_start.asc`),
   request(`demo_session_sections?select=patient_id,session_id,section_key,document,updated_at&tester_id=eq.${tid}&section_key=eq.assessment&order=updated_at.desc`),
   request(`demo_session_corrections?select=id,session_id,patch,created_at&tester_id=eq.${tid}&order=created_at.asc,id.asc`),
@@ -84,27 +87,13 @@ export async function createPatient(tester:string,input:{first_name:string;last_
 }
 export async function patientBundle(tester:string,patientRef:string):Promise<PatientBundle>{
   if(!isClinicalId(patientRef))throw new Error('patient_not_found');
-  const tid=encodeURIComponent(tester),id=encodeURIComponent(patientRef);
-  const patient=rows<DemoPatient>(await request(`demo_patients?select=*&tester_id=eq.${tid}&id=eq.${id}&limit=1`))[0];
-  if(!patient) throw new Error('patient_not_found');
   const clinicalDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Athens',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-  const patientId=encodeURIComponent(patient.id);
-  const [sessions,sections,risks,history,medications,events,sideEffects,proposals,addenda,corrections,appointments,revisions,assessments,contextRevisions]=await Promise.all([
-    request(`demo_sessions?select=*&tester_id=eq.${tid}&patient_id=eq.${patientId}&order=started_at.desc`),
-    request(`demo_session_sections?select=*&tester_id=eq.${tid}&patient_id=eq.${patientId}&order=updated_at.desc`),
-    request(`demo_risk_assessments?select=*&tester_id=eq.${tid}&patient_id=eq.${patientId}&order=updated_at.desc`),
-    request(`demo_patient_history?select=*&tester_id=eq.${tid}&patient_id=eq.${patientId}&limit=1`),
-    rpc('demo_medications_at',{p_tester:tester,p_patient:patient.id,p_on:clinicalDay}),
-    request(`demo_medication_events?select=*&tester_id=eq.${tid}&patient_id=eq.${patientId}&order=effective_on.desc,created_at.desc`),
-    request(`demo_medication_side_effects?select=*&tester_id=eq.${tid}&patient_id=eq.${patientId}&order=noted_on.desc,created_at.desc`),
-    request(`demo_clinical_entries?select=*&tester_id=eq.${tid}&patient_id=eq.${patientId}&order=created_at.desc`),
-    request(`demo_session_addenda?select=*&tester_id=eq.${tid}&patient_id=eq.${patientId}&order=created_at.asc`),
-    request(`demo_session_corrections?select=*&tester_id=eq.${tid}&patient_id=eq.${patientId}&order=created_at.asc`),
-    request(`demo_calendar_events?select=id,session_id,appointment_type,scheduled_start,scheduled_end,status&tester_id=eq.${tid}&patient_id=eq.${patientId}&order=scheduled_start.asc`),
-    rpc('demo_medication_revisions_for_patient',{p_tester:tester,p_patient:patient.id}),
-    rpc('demo_assessment_list',{p_tester:tester,p_patient:patient.id}),
-    rpc('demo_context_revisions',{p_tester:tester,p_patient:patient.id}),
-  ]);
-  return {contextRevisions:rows<ContextRevision>(contextRevisions),clinical_day:clinicalDay,patient,medicationRevisions:rows<PatientBundle['medicationRevisions'][number]>(revisions),proposals:rows<ClinicalProposal>(proposals),addenda:rows<Addendum>(addenda),corrections:rows<StructuredCorrection>(corrections),assessments:rows<Assessment>(assessments),appointments:rows<PatientBundle['appointments'][number]>(appointments),sessions:rows<DemoSession>(sessions),sections:rows<DemoSection>(sections),risks:rows<DemoRisk>(risks),history:rows<DemoHistory>(history)[0]||null,medications:rows<DemoMedication>(medications),medicationEvents:rows<DemoMedicationEvent>(events),medicationSideEffects:rows<DemoMedicationSideEffect>(sideEffects)};
+  // One owner-checked SQL snapshot, preserving the existing chart contract.
+  const bundle=one<PatientBundle>(await rpc('demo_patient_bundle_get',{p_tester:tester,p_patient:patientRef,p_on:clinicalDay}));
+  if(!bundle?.patient||bundle.patient.id!==patientRef||bundle.patient.tester_id!==tester)throw new Error('patient_not_found');
+  for(const key of ['sessions','sections','risks','medications','medicationEvents','medicationSideEffects','medicationRevisions','proposals','addenda','corrections','assessments','appointments','contextRevisions'] as const){
+    if(!Array.isArray(bundle[key]))throw new Error('invalid_patient_bundle');
+  }
+  if(bundle.clinical_day!==clinicalDay)throw new Error('invalid_patient_bundle');
+  return bundle;
 }
-

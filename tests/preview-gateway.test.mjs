@@ -49,3 +49,65 @@ test('ο πραγματικός SQL gateway διατηρεί προαιρετι�
  await assert.rejects(call(actor,workspace,'demo_visit_create',{p_tester:otherWorkspace}),/preview_workspace_mismatch/);
  await db.exec('begin;set local role anon;');await assert.rejects(sql('select * from public.demo_patients'),/permission denied/);await db.exec('rollback');
 });
+
+test('οι φιλτραρισμένες αναγνώσεις επιστρέφουν μόνο τις ζητούμενες στήλες του σωστού χώρου',async()=>{
+ const make=first=>call(actor,workspace,'demo_patient_create_retry',{p_request:randomUUID(),p_first_name:first,p_last_name:'Προβολή',p_age:null,p_phone:'',p_landline:'',p_contact_phone:'',p_amka:'',p_address:'',p_email:'',p_complaint:''});
+ const a=await make('Άννα'),b=await make('Βασίλης');
+ await sql("update public.demo_patients set created_at=case id when $1::uuid then '2026-01-01T10:00:00Z'::timestamptz else '2026-02-01T10:00:00Z'::timestamptz end where id in ($1,$2)",[a.id,b.id]);
+ const read={table:'demo_patients',filters:[{column:'id',operator:'eq',value:a.id}],orders:[{column:'created_at',direction:'desc'}],projection:['id','first_name'],limit:10,offset:0};
+ assert.deepEqual(await call(actor,workspace,'read',read),[{id:a.id,first_name:'Άννα'}]);
+ assert.deepEqual(await call(other,otherWorkspace,'read',read),[]);
+ const recent=await call(actor,workspace,'read',{...read,filters:[{column:'created_at',operator:'gte',value:'2026-02-01T00:00:00+02:00'}],projection:['id']});
+ assert.ok(recent.some(x=>x.id===b.id));assert.ok(!recent.some(x=>x.id===a.id));
+ const chronological=await call(actor,workspace,'read',{...read,filters:[{column:'created_at',operator:'lt',value:'2026-03-01T00:00:00Z'}],projection:['id'],limit:1});
+ assert.deepEqual(chronological,[{id:b.id}]);
+});
+test('οι προβολές και τα φίλτρα απορρίπτουν μη επιτρεπόμενα ονόματα χωρίς επέκταση πρόσβασης',async()=>{
+ const read={table:'demo_patients',filters:[],orders:[],limit:10,offset:0};
+ for(const projection of [[],['id;delete from demo_patients'],['token_hash'],['*'],['id',null]])await assert.rejects(call(actor,workspace,'read',{...read,projection}),/invalid_preview_projection/);
+ for(const filters of [[{column:'tester_id',operator:'eq',value:otherWorkspace}],[{column:'id;select',operator:'eq',value:actor}],[{column:'id',operator:'lt',value:actor}],[{column:'id',operator:'eq',value:"');delete from demo_patients;--"}]])await assert.rejects(call(actor,workspace,'read',{...read,filters}));
+ await assert.rejects(call(actor,workspace,'read',{...read,table:'auth.users'}),/preview_operation_unavailable/);
+ await assert.rejects(call(actor,workspace,'read',{...read,orders:[{column:'id;select',direction:'asc'}]}),/invalid_preview_order/);
+ await assert.rejects(call(actor,workspace,'read',{...read,orders:[{column:'id',direction:'desc;select'}]}),/invalid_preview_order/);
+ await assert.rejects(call(actor,workspace,'read',{...read,filters:[{column:'session_id',operator:'eq',value:actor}]}),/invalid_preview_filter/);
+ assert.ok((await call(actor,workspace,'read',read)).length>=3);
+});
+test('η γρήγορη ανάγνωση δεν επανενεργοποιεί απενεργοποιημένη ταυτότητα ούτε αλλάζει χώρο',async()=>{
+ await sql('update private.pilot_members set active=false where user_id=$1',[actor]);
+ try{await assert.rejects(call(actor,workspace,'read',{table:'demo_patients',filters:[],orders:[],limit:10,offset:0}),/preview_identity_mismatch/)}
+ finally{await sql('update private.pilot_members set active=true where user_id=$1',[actor])}
+ await assert.rejects(call(actor,otherWorkspace,'read',{table:'demo_patients',filters:[],orders:[],limit:10,offset:0}),/preview_identity_mismatch/);
+ assert.equal((await sql('select workspace_id from private.pilot_members where user_id=$1',[actor]))[0].workspace_id,workspace);
+});
+test('οι πρόσθετες αναγνώσεις σύνοψης κρατούν τον επαληθευμένο χώρο και τον σωστό ασθενή',async()=>{
+ const patient=(await call(actor,workspace,'read',{table:'demo_patients',filters:[],orders:[],limit:1,offset:0}))[0];
+ assert.equal(await call(actor,workspace,'demo_prior_course_get',{p_patient:patient.id}),null);
+ assert.deepEqual(await call(actor,workspace,'demo_intake_list',{p_patient:patient.id}),[]);
+ await assert.rejects(call(other,otherWorkspace,'demo_prior_course_get',{p_patient:patient.id}),/patient_not_found/);
+ assert.deepEqual(await call(other,otherWorkspace,'demo_intake_list',{p_patient:patient.id}),[]);
+});
+test('η ενιαία φόρτωση φακέλου διατηρεί ακριβώς τις υπάρχουσες ενότητες και τη σειρά τους',async()=>{
+const patient=(await call(actor,workspace,'read',{table:'demo_patients',filters:[],orders:[],limit:5000,offset:0})).find(p=>p.first_name==='Μαρία'),on='2026-12-07';
+ const read=(table,orders=[],projection)=>call(actor,workspace,'read',{table,filters:[{column:'patient_id',operator:'eq',value:patient.id}],orders:orders.map(([column,direction])=>({column,direction})),limit:5000,offset:0,...(projection?{projection}:{})});
+ const [sessions,sections,risks,history,medications,medicationEvents,medicationSideEffects,proposals,addenda,corrections,appointments,medicationRevisions,assessments,contextRevisions]=[
+  await read('demo_sessions',[['started_at','desc']]),await read('demo_session_sections',[['updated_at','desc']]),await read('demo_risk_assessments',[['updated_at','desc']]),await read('demo_patient_history'),
+  await call(actor,workspace,'demo_medications_at',{p_patient:patient.id,p_on:on}),await read('demo_medication_events',[['effective_on','desc'],['created_at','desc']]),await read('demo_medication_side_effects',[['noted_on','desc'],['created_at','desc']]),
+  await read('demo_clinical_entries',[['created_at','desc']]),await read('demo_session_addenda',[['created_at','asc']]),await read('demo_session_corrections',[['created_at','asc']]),
+  await read('demo_calendar_events',[['scheduled_start','asc']],['id','session_id','appointment_type','scheduled_start','scheduled_end','status']),
+  await call(actor,workspace,'demo_medication_revisions_for_patient',{p_patient:patient.id}),await call(actor,workspace,'demo_assessment_list',{p_patient:patient.id}),await call(actor,workspace,'demo_context_revisions',{p_patient:patient.id}),
+ ];
+ const bundle=await call(actor,workspace,'demo_patient_bundle_get',{p_patient:patient.id,p_on:on});
+ assert.deepEqual(bundle,{clinical_day:on,patient,sessions,sections,risks,history:history[0]||null,medications,medicationEvents,medicationSideEffects,proposals,addenda,corrections,appointments,medicationRevisions,assessments,contextRevisions});
+ assert.ok(bundle.sections.some(s=>s.section_key.startsWith('custom:')&&s.content.includes('Σταθερό ωράριο')));
+ assert.ok(bundle.addenda.some(a=>a.actor_id===actor));
+});
+test('η ενιαία φόρτωση φακέλου απαιτεί πραγματική ταυτότητα και σωστή ιδιοκτησία',async()=>{
+ const patient=(await call(actor,workspace,'read',{table:'demo_patients',filters:[],orders:[],limit:1,offset:0}))[0];
+ await assert.rejects(call(other,otherWorkspace,'demo_patient_bundle_get',{p_patient:patient.id,p_on:'2026-12-07'}),/patient_not_found/);
+ await assert.rejects(call(actor,workspace,'demo_patient_bundle_get',{p_tester:otherWorkspace,p_patient:patient.id,p_on:'2026-12-07'}),/preview_workspace_mismatch/);
+ await assert.rejects(call(actor,workspace,'demo_patient_bundle_get',{p_patient:patient.id,p_on:null}),/invalid_clinical_day/);
+ await db.exec('begin;set local role anon;');await assert.rejects(sql('select public.demo_patient_bundle_get($1,$2,$3)',[workspace,patient.id,'2026-12-07']),/permission denied/);await db.exec('rollback');
+ await db.exec('begin;set local role authenticated;');await assert.rejects(sql('select public.demo_patient_bundle_get($1,$2,$3)',[workspace,patient.id,'2026-12-07']),/pilot_not_authorized/);await db.exec('rollback');
+});
+
+

@@ -116,8 +116,8 @@ async function persistVerified(tester:string,patient:string,context_hash:string,
  if(!persisted||persisted.context_hash!==context_hash)throw new Error('summary_cache_failed');
  return persisted;
 }
-async function precomputeClinicalSummary(tester:string,patient:string,force=false){
- const bundle=await summaryBundle(tester,patient);const context=buildSummaryContext(bundle);const context_hash=await summaryContextHash(bundle,context.day);
+async function precomputeClinicalSummary(tester:string,patient:string,force=false,initialBundle?:Awaited<ReturnType<typeof summaryBundle>>){
+ const bundle=initialBundle||await summaryBundle(tester,patient);const context=buildSummaryContext(bundle);const context_hash=await summaryContextHash(bundle,context.day);
  if(!force){const existing=await readCached(tester,patient);if(existing?.context_hash===context_hash&&existing.policy_version===SUMMARY_POLICY_VERSION)return existing;}
  const readiness=summaryReadiness(bundle,context);if(readiness)throw new Error(readiness);
  await claimGeneration(tester,patient,context_hash);
@@ -160,7 +160,7 @@ async function handlePOST(req:Request){
   if(b.context_hash&&b.context_hash!==context_hash)return errorJson({error:'Ο φάκελος άλλαξε. Ενημερώστε τη σύνοψη.',code:'stale_context',context_hash},{status:409});
   let mode:'synthesis'|'canonical'='synthesis';let reason:string|null=null;
   try{
-   const verified=await precomputeClinicalSummary(b.tester,b.patient_id,true);
+   const verified=await precomputeClinicalSummary(b.tester,b.patient_id,true,bundle);
    const currentBundle=await summaryBundle(b.tester,b.patient_id);const currentContext=buildSummaryContext(currentBundle);
    if(await summaryContextHash(currentBundle,currentContext.day)!==verified.context_hash)throw new Error('stale_generation');
    return Response.json({...verified,card:buildClinicalCard(currentBundle,currentContext,verified.findings,true),as_of:currentContext.day,mode:'synthesis',reason:null},{headers:{'Cache-Control':'no-store'}});
@@ -181,3 +181,4 @@ async function handlePOST(req:Request){
 
 export const GET = withPilot(handleGET);
 export const POST = withPilot(handlePOST);
+

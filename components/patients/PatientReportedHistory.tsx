@@ -4,13 +4,14 @@ import {useTranslations} from 'next-intl';
 import {useLocale} from 'next-intl';
 import PatientVisualIcon from './PatientVisualIcon';
 import {useSyntheticChart,useSyntheticHistoryPreview} from './SyntheticChartContext';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import type {PatientReadPresentation} from '@/lib/clinical/summary-read';
 import {getDemoTesterId} from '@/lib/demo-tester';
 import {historyDraftFromAnswers} from '@/lib/intake/history';
 import {normalizedPatientHistory,patientReportedHighlights,receivedPatientHistories,type ReceivedHistory} from '@/lib/intake/patient-report';
 
 const dateLabel=(value:string|null,locale='el')=>value?new Intl.DateTimeFormat(locale,{timeZone:'Europe/Athens',day:'numeric',month:'short',year:'numeric'}).format(new Date(value)):'';
-export default function PatientReportedHistory({patientId,compact=false,onOpen}:{patientId:string;compact?:boolean;onOpen?:()=>void}){
+export default function PatientReportedHistory({patientId,compact=false,onOpen,snapshot,reload}:{patientId:string;compact?:boolean;onOpen?:()=>void;snapshot?:PatientReadPresentation;reload?:()=>Promise<unknown>}){
  const ui=useUiText();
 
  const t=useTranslations();
@@ -19,12 +20,27 @@ const fields=[['psychiatric_history',t('history.psychiatric')],['medical_history
 
  const synthetic=useSyntheticChart();
  const preview=useSyntheticHistoryPreview();
+ const workspace=getDemoTesterId();
+ const managed=snapshot?.version===1&&snapshot.patient_id===patientId&&snapshot.workspace_id===workspace?snapshot:null;
+ const viewedPatient=useRef('');
+ const lastManagedHistory=useRef<{patientId:string;workspace:string;records:ReceivedHistory[]}|null>(null);
  const [liveData,setData]=useState<ReceivedHistory[]>([]);
  const [liveLoading,setLoading]=useState(true);
  const [liveError,setError]=useState(false);
  const [retry,setRetry]=useState(0);
  useEffect(()=>{
   if(synthetic){setData([]);setLoading(false);setError(false);return;}
+  if(managed){
+   if(managed.reportedHistories.status==='ready')lastManagedHistory.current={patientId,workspace,records:managed.reportedHistories.records};
+   // The workspace owns fresh scoped reads. Keep only the existing optional
+   // read receipt here; never download the same answers a second time.
+   if(!compact&&managed.reportedHistories.status==='ready'&&managed.reportedHistories.records.length&&viewedPatient.current!==patientId){
+    const controller=new AbortController();
+    void fetch('/api/intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'mark_viewed',tester:getDemoTesterId(),patient_id:patientId}),signal:controller.signal}).then(response=>{if(response.ok&&!controller.signal.aborted)viewedPatient.current=patientId}).catch(()=>{});
+    return()=>controller.abort();
+   }
+   return;
+  }
   const controller=new AbortController();
   setLoading(true);setError(false);setData([]);
   let inFlight=false;
@@ -57,11 +73,11 @@ const fields=[['psychiatric_history',t('history.psychiatric')],['medical_history
   document.addEventListener('visibilitychange',refresh);
   const timer=window.setInterval(refresh,60_000);
   return()=>{controller.abort();window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);window.clearInterval(timer)};
- },[patientId,retry,compact,synthetic]);
- const data=synthetic&&preview?preview.records:liveData;
- const error=synthetic&&preview?preview.unavailable:liveError;
- const loading=synthetic&&preview?false:liveLoading;
- const retryLoad=()=>{if(synthetic&&preview)preview.onRetry();else setRetry(x=>x+1)};
+ },[patientId,retry,compact,synthetic,managed,workspace]);
+ const data=synthetic&&preview?preview.records:managed?managed.reportedHistories.status==='ready'?managed.reportedHistories.records:lastManagedHistory.current?.patientId===patientId&&lastManagedHistory.current.workspace===workspace?lastManagedHistory.current.records:[]:liveData;
+ const error=synthetic&&preview?preview.unavailable:managed?managed.reportedHistories.status==='unavailable':liveError;
+ const loading=synthetic&&preview?false:managed?false:liveLoading;
+ const retryLoad=()=>{if(synthetic&&preview)preview.onRetry();else if(managed&&reload)void reload().catch(()=>{});else setRetry(x=>x+1)};
  if(loading)return compact?null:<p className="patient-reported-muted">{t('history.loadingAnswers')}</p>;
  const failure=error?<p role="alert">{t('errors.patientAnswersLoad')} {data.length>0&&t('polish.m041')}<button type="button" className="patient-reported-link" onClick={retryLoad}>{t('common.repeat')}</button></p>:null;
  if(!data.length&&error)return failure;
@@ -90,3 +106,4 @@ const fields=[['psychiatric_history',t('history.psychiatric')],['medical_history
   })}
  </section>;
 }
+

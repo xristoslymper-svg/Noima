@@ -82,3 +82,22 @@ test('ο απομονωμένος χώρος κρατά το actorId από επ
  assert.equal(calls,1);
 });
 
+
+test('οι μετρήσεις φόρτωσης είναι ανά αίτημα και δεν περιλαμβάνουν ταυτότητες ή διαπιστευτήρια',async()=>{
+ const {withPilot,scope}=wrapper();let release;const gate=new Promise(resolve=>{release=resolve});
+ const handler=withPilot(async r=>{
+  const value=(await r.json()).value,stats=scope.getStore().readStats;
+  stats.calls=value;stats.elapsedMs=value*2;
+  if(value===3)await gate;else release();
+  return Response.json({ok:true});
+ });
+ const make=value=>new Request('https://noima.test/api/patients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value})});
+ const [a,b]=await Promise.all([handler(make(3)),handler(make(7))]);
+ for(const [response,count]of [[a,3],[b,7]]){
+  const timing=response.headers.get('server-timing');
+  assert.match(timing,new RegExp('db_calls;desc="'+count+'"'));
+  assert.match(timing,/auth;dur=\d/);assert.match(timing,/membership;dur=\d/);
+  assert.doesNotMatch(timing,/actor|owned|verified-token|Bearer|patient/i);
+  assert.equal(response.headers.get('cache-control'),'private, no-store');
+ }
+});

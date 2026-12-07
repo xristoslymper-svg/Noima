@@ -1,9 +1,10 @@
+import {patientReadBundle} from '@/lib/clinical/summary-read';
 import {isolatedPreviewRequired} from '@/lib/pilot/isolated-clinical-preview';
 import {errorJson} from '@/i18n/errors';
 import {confirmedCompletion} from '@/lib/clinical/finalization';
 import { after } from 'next/server';
 import { withPilot } from '@/lib/pilot/route';
-import { createPatient, listPatientRows, patientBundle, rpc } from '@/lib/patients/demo-runtime';
+import { createPatient, listPatientRows, patientBundle, rpc, request as clinicalRequest } from '@/lib/patients/demo-runtime';
 import {isClinicalId} from '@/lib/clinical/identity';
 export const dynamic='force-dynamic';
 export const preferredRegion='fra1';
@@ -45,7 +46,7 @@ function queueSummary(request:Request,patientId:string){
 async function handleGET(request:Request){
  if(process.env.CLINICAL_DATA_MODE==='real')return errorJson({error:'Αυτός ο χώρος δέχεται μόνο φανταστικά δεδομένα. Η πραγματική κλινική πρόσβαση δεν έχει ενεργοποιηθεί.'},{status:403});
  const url=new URL(request.url); const tester=testerOf(url.searchParams.get('tester')); if(!tester)return errorJson({error:'Λείπει η δοκιμαστική ταυτότητα.'},{status:400});
- try{const patient=url.searchParams.get('patient');return Response.json(patient?{bundle:await patientBundle(tester,patient)}:{patients:await listPatientRows(tester)})}catch(error){return failure(error)}
+ try{const patient=url.searchParams.get('patient');return Response.json(patient?{bundle:await patientReadBundle(tester,patient,{bundle:patientBundle,rpc,request:clinicalRequest})}:{patients:await listPatientRows(tester)})}catch(error){return failure(error)}
 }
 async function handlePOST(request:Request){
  if(process.env.CLINICAL_DATA_MODE==='real')return errorJson({error:'Η πραγματική κλινική πρόσβαση δεν έχει ενεργοποιηθεί.'},{status:403});
@@ -98,4 +99,5 @@ async function handlePOST(request:Request){
 
 export const GET = withPilot(handleGET);
 export const POST = withPilot(handlePOST);
+
 

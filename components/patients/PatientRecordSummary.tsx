@@ -34,7 +34,7 @@ export default function PatientRecordSummary({bundle,reload,onVisit,onTimeline,o
    {record.activeEffects.map(e=><p key={e.id}><strong>{e.effect_text}</strong> · {bundle.medications.find(m=>m.id===e.medication_id)?.medication_name||t('medications.medication')} <button className={styles.link} onClick={onTreatment}>{t('medications.tolerability')}</button></p>)}
    {record.safetyAlerts.length>0&&<p>{record.safetyAlerts.join(' · ')}  {t('clinical.lastAssessmentSuffix')} <button className={styles.link} onClick={()=>onVisit(record.latestVisit?.id)}>{t('clinical.reviewRisk')}</button></p>}
   </section>}
-  <PatientReportedHistory patientId={bundle.patient.id} compact onOpen={onHistory}/>
+  <PatientReportedHistory patientId={bundle.patient.id} snapshot={bundle.readPresentation} reload={reload} compact onOpen={onHistory}/>
   <ClinicalSummary bundle={bundle} brief readOnly onSessions={onVisit} onPsychometrics={onMeasurements} onMedications={onTreatment} onHistory={onHistory}/>
   <details className={journeyStyles.details}><summary>{t('current.m049')}</summary>
   <section className={styles.section}><span className="kicker">{t('current.m050')}</span>{record.sinceLatest.length?<ul className={styles.list}>{record.sinceLatest.slice(0,4).map(event=><li key={event.id}><span className={styles.muted}>{recordDate(event.date,locale)}</span> · <strong>{recordEventText(event,ui).title}</strong> · {recordEventText(event,ui).detail}{event.assessmentId&&<> <button className={styles.link} onClick={()=>onMeasurements(event.assessmentId)}>{t('clinical.reviewAction')}</button></>}</li>)}</ul>:<p className={styles.muted}>{t('clinical.noNewEntries')}</p>}{record.sinceLatest.length>4&&<button className={styles.link} onClick={onTimeline}>{t('visits.allChangesInVisits')}</button>}</section>
@@ -49,3 +49,4 @@ export default function PatientRecordSummary({bundle,reload,onVisit,onTimeline,o
   </details>
  </div>;
 }
+

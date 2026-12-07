@@ -6,11 +6,15 @@ import ts from 'typescript';
 import {readFileSync} from 'node:fs';
 const compiled=path=>ts.transpileModule(readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const runtime=compiled('lib/patients/demo-runtime.ts'),summary=compiled('app/api/clinical/summary/route.ts');
-function load(source,mocks,globals={}){const m={exports:{}};vm.runInNewContext(source,{module:m,exports:m.exports,require:(id)=>(intlTestModule(id)??(id=>{if(!(id in mocks))throw Error(id);return mocks[id]})(id)),process:{env:{}},URL,Response,Request,Date,Intl,JSON,...globals});return m.exports}
+function load(source,mocks,globals={}){const m={exports:{}};vm.runInNewContext(source,{module:m,exports:m.exports,require:(id)=>(intlTestModule(id)??(id=>{if(!(id in mocks))throw Error(id);return mocks[id]})(id)),process:{env:{}},URL,Response,Request,Date,Intl,JSON,AbortSignal,...globals});return m.exports}
 const plain=value=>JSON.parse(JSON.stringify(value));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}};
 const diagnosis=code=>({kind:'assessment',fields:[{key:'diagnosis',codes:code?[{code}]:[]}]});
-function registry(fetch){return load(runtime,{'@/lib/pilot/request-scope':{pilotAuthorization:()=>({Authorization:'Bearer synthetic'})},'@/lib/clinical/identity':{isClinicalId:()=>true}},{fetch}).listPatientRows}
+function registry(fetch,env={}){
+ const globals={fetch,process:{env}};
+ const isolation=load(compiled('lib/pilot/isolated-clinical-preview.ts'),{},globals);
+ return load(runtime,{'@/lib/pilot/isolated-clinical-preview':isolation,'@/lib/pilot/request-scope':{pilotAuthorization:()=>({Authorization:'Bearer synthetic'}),pilotScope:{getStore:()=>undefined}},'@/lib/clinical/identity':{isClinicalId:()=>true}},globals).listPatientRows;
+}
 const response=data=>({ok:true,text:async()=>JSON.stringify(data)});
 test('registry waits for bootstrap, then starts all five reads without waiting for patients',async()=>{
  const bootstrap=deferred(),patients=deferred(),paths=[];
@@ -49,3 +53,10 @@ test('concurrent patient reads retain their own bundle and cache',async()=>{
  const handler=summaryHandler({bundle:async(t,p)=>({hash:p}),cache:async path=>[{context_hash:new URL('https://qa.test/'+path).searchParams.get('patient_id').slice(3),policy_version:7,findings:[]}]});
  const result=await Promise.all(['a','b'].map(async p=>(await handler(new Request('https://qa.test/api/clinical/summary?tester=owned&patient_id='+p))).json()));assert.deepEqual(result.map(r=>r.card.hash),['a','b']);
 });
+
+test('το υποχρεωτικά απομονωμένο preview χωρίς ρυθμίσεις δεν πέφτει στην κύρια βάση',async()=>{
+ let calls=0;
+ const read=registry(async()=>{calls++;throw Error('Primary database must not be called')},{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'codex/clinical-persistence-hardening'});
+ await assert.rejects(read('owned'),/isolated_preview_disabled/);assert.equal(calls,0);
+});
+

@@ -1,3 +1,6 @@
 {
-  "buildCommand": "node tests/support/vercel-copilot-build.mjs"
+  "buildCommand": "node tests/support/vercel-copilot-build.mjs",
+  "regions": [
+    "fra1"
+  ]
 }

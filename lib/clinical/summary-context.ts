@@ -25,7 +25,7 @@ export function stableSerialize(value:unknown):string{
 // Shared browser/server fingerprint input. Every record consumed by a derived
 // view is included, not a manually maintained list of timestamp dependencies.
 export function summaryContextKey(bundle:PatientBundle,day=clinicDay()){
- const {proposals:_,...canonical}=bundle;void _;
+ const {proposals:_,readPresentation:__,...canonical}=bundle;void _;void __;
  return stableSerialize({policy:SUMMARY_POLICY_VERSION,day,canonical});
 }
 export async function summaryContextHash(bundle:PatientBundle,day=clinicDay()){
@@ -289,3 +289,4 @@ export function assertCriticalCoverage(final:Finding[],context:SummaryContext){
  const required=context.findings.filter(f=>f.attention);
  for(const expected of required){if(!final.some(f=>f.key===expected.key&&f.text===expected.text&&f.source_ids.join('|')===expected.source_ids.join('|')))throw new Error('critical_coverage_failed');}
 }
+

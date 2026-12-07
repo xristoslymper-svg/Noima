@@ -1,8 +1,10 @@
+import {patientReadBundle} from '@/lib/clinical/summary-read';
+import {isolatedPreviewRequired} from '@/lib/pilot/isolated-clinical-preview';
 import {errorJson} from '@/i18n/errors';
 import {confirmedCompletion} from '@/lib/clinical/finalization';
 import { after } from 'next/server';
 import { withPilot } from '@/lib/pilot/route';
-import { createPatient, listPatientRows, patientBundle, rpc } from '@/lib/patients/demo-runtime';
+import { createPatient, listPatientRows, patientBundle, rpc, request as clinicalRequest } from '@/lib/patients/demo-runtime';
 import {isClinicalId} from '@/lib/clinical/identity';
 export const dynamic='force-dynamic';
 export const preferredRegion='fra1';
@@ -11,6 +13,8 @@ const first=<T,>(value:unknown):T=>Array.isArray(value)?value[0] as T:value as T
 function failure(error:unknown){
  const message=error instanceof Error?error.message:'';
  if(message.includes('Could not find the function public.demo_visit_'))return Response.json({error:'Η νέα ροή χρειάζεται ενεργοποίηση στην απομονωμένη βάση preview. Η παλιά καταγραφή δεν άλλαξε.',code:'visit_policy_unavailable'},{status:503});
+ if(message.includes('patient_request_conflict'))return errorJson({error:'Η ενέργεια δεν αποθηκεύτηκε. Δοκιμάστε ξανά.',code:'request_conflict'},{status:409});
+ if(message.includes('patient_creation_unavailable'))return errorJson({error:'Η ενέργεια δεν αποθηκεύτηκε. Δοκιμάστε ξανά.',code:'patient_creation_unavailable'},{status:409});
  if(message.includes('request_conflict'))return Response.json({error:'Η συγκεκριμένη ενέργεια αντιστοιχεί σε άλλη επίσκεψη. Ανανεώστε τον φάκελο πριν συνεχίσετε.',code:'request_conflict'},{status:409});
  if(message.includes('event_date_conflict')||message.includes('event_after_stop_or_before_start')||message.includes('conflicting_start'))return errorJson({error:'Η αλλαγή συγκρούεται με το υπάρχον χρονολόγιο. Διορθώστε ή ακυρώστε πρώτα το σχετικό συμβάν.'},{status:409});
  if(message.includes('stale_'))return errorJson({error:'Η καταχώρηση άλλαξε σε άλλη καρτέλα. Επαναφορτώστε τα δεδομένα πριν συνεχίσετε.',code:'stale'},{status:409});
@@ -34,6 +38,7 @@ function failure(error:unknown){
 }
 
 function queueSummary(request:Request,patientId:string){
+ if(isolatedPreviewRequired(process.env))return;
  if(!isClinicalId(patientId))return;
  const cookie=request.headers.get('cookie')||'';const origin=new URL(request.url).origin;
  after(async()=>{try{const response=await fetch(origin+'/api/clinical/summary',{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify({patient_id:patientId})});if(!response.ok)console.error('clinical_summary_background_failed',{status:response.status})}catch{console.error('clinical_summary_background_failed',{code:'background_request_failed'})}});
@@ -41,7 +46,7 @@ function queueSummary(request:Request,patientId:string){
 async function handleGET(request:Request){
  if(process.env.CLINICAL_DATA_MODE==='real')return errorJson({error:'Αυτός ο χώρος δέχεται μόνο φανταστικά δεδομένα. Η πραγματική κλινική πρόσβαση δεν έχει ενεργοποιηθεί.'},{status:403});
  const url=new URL(request.url); const tester=testerOf(url.searchParams.get('tester')); if(!tester)return errorJson({error:'Λείπει η δοκιμαστική ταυτότητα.'},{status:400});
- try{const patient=url.searchParams.get('patient');return Response.json(patient?{bundle:await patientBundle(tester,patient)}:{patients:await listPatientRows(tester)})}catch(error){return failure(error)}
+ try{const patient=url.searchParams.get('patient');return Response.json(patient?{bundle:await patientReadBundle(tester,patient,{bundle:patientBundle,rpc,request:clinicalRequest})}:{patients:await listPatientRows(tester)})}catch(error){return failure(error)}
 }
 async function handlePOST(request:Request){
  if(process.env.CLINICAL_DATA_MODE==='real')return errorJson({error:'Η πραγματική κλινική πρόσβαση δεν έχει ενεργοποιηθεί.'},{status:403});
@@ -54,9 +59,10 @@ async function handlePOST(request:Request){
    case 'addendum': {const addendum=first<{patient_id:string}>(await rpc('demo_addendum_create',{p_tester:tester,p_session:body.session_id,p_request:body.request_id,p_kind:body.kind,p_reason:String(body.reason||''),p_content:String(body.content||'')}));queueSummary(request,addendum.patient_id);return Response.json({addendum})}
    case 'correct_session': {const expectedCount=Number(body.expected_count);if(!Number.isInteger(expectedCount)||expectedCount<0)return errorJson({error:'Η έκδοση της καταγραφής δεν είναι έγκυρη.'},{status:400});const correction=first<{patient_id:string}>(await rpc('demo_session_correction_create_v2',{p_tester:tester,p_session:body.session_id,p_request:body.request_id,p_reason:String(body.reason||''),p_patch:body.patch||{},p_expected_count:expectedCount}));queueSummary(request,correction.patient_id);return Response.json({correction})}
    case 'create_patient':{
+    if(!isClinicalId(body.request_id))return errorJson({error:'Η ενέργεια δεν αποθηκεύτηκε. Δοκιμάστε ξανά.',code:'request_id_required'},{status:400});
     const firstName=String(body.first_name||'').trim(); const age=body.age===''||body.age==null?null:Number(body.age);
     if(!firstName||(age!==null&&(!Number.isInteger(age)||age<0||age>120)))return errorJson({error:'Συμπληρώστε έγκυρα βασικά στοιχεία.'},{status:400});
-    return Response.json({patient:await createPatient(tester,{first_name:firstName,last_name:String(body.last_name||'').trim(),age,phone:String(body.phone||'').trim(),landline:String(body.landline||'').trim(),contact_phone:String(body.contact_phone||'').trim(),amka:String(body.amka||'').trim(),address:String(body.address||'').trim(),email:String(body.email||'').trim(),chief_complaint:String(body.chief_complaint||'').trim()})});
+    return Response.json({patient:await createPatient(tester,{first_name:firstName,last_name:String(body.last_name||'').trim(),age,phone:String(body.phone||'').trim(),landline:String(body.landline||'').trim(),contact_phone:String(body.contact_phone||'').trim(),amka:String(body.amka||'').trim(),address:String(body.address||'').trim(),email:String(body.email||'').trim(),chief_complaint:String(body.chief_complaint||'').trim()},body.request_id)});
    }
    case 'update_patient':{
     const firstName=String(body.first_name||'').trim(); const age=body.age===''||body.age==null?null:Number(body.age);
@@ -93,3 +99,5 @@ async function handlePOST(request:Request){
 
 export const GET = withPilot(handleGET);
 export const POST = withPilot(handlePOST);
+
+

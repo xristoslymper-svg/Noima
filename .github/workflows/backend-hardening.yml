@@ -1,0 +1,93 @@
+name: Clinical backend hardening
+on:
+  push:
+    branches: [codex/clinical-persistence-hardening]
+  pull_request:
+    paths:
+      - 'app/patients/new/**'
+      - 'components/patients/**'
+      - 'components/AccountSessionBoundary.tsx'
+      - 'lib/clinical/summary*'
+      - 'browser-tests/*performance*'
+      - 'tests/*performance*'
+      - 'app/api/patients/demo/**'
+      - 'lib/patients/**'
+      - 'lib/pilot/**'
+      - 'supabase/migrations/**'
+      - 'docs/sql/preview-clinical-gateway.sql'
+      - 'tests/*hardening*'
+      - 'tests/*preview*'
+      - 'browser-tests/patient-create-retry*'
+      - '.github/workflows/backend-hardening.yml'
+permissions:
+  contents: read
+concurrency:
+  group: backend-hardening-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  database-and-greek-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: backend_hardening_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d backend_hardening_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CLINICAL_DATA_MODE: synthetic
+      EXTERNAL_AI_ENABLED: 'false'
+      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: fixture-only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Exact migrations, ownership and retry regression tests
+        run: node --experimental-strip-types --test tests/backend-hardening.test.mjs tests/patient-create-retry.test.mjs tests/isolated-clinical-preview.test.mjs tests/preview-gateway.test.mjs tests/preview-api-policy.test.mjs
+      - run: npm install --no-save --package-lock=false pg@8.16.3 playwright@1.57.0 esbuild@0.25.0
+      - name: Real PostgreSQL overlapping retries
+        run: node --experimental-strip-types browser-tests/backend-hardening-concurrency.mjs
+        env:
+          HARDENING_TEST_DATABASE_URL: postgres://postgres:fixture-only@127.0.0.1:5432/backend_hardening_fixture
+      - name: Parallel preview reads and first identity races
+        run: node --experimental-strip-types browser-tests/preview-gateway-concurrency.mjs
+        env:
+          HARDENING_TEST_DATABASE_URL: postgres://postgres:fixture-only@127.0.0.1:5432/backend_hardening_fixture
+      - id: browser_tools
+        run: npx playwright install --with-deps chromium
+      - name: Existing Greek patient form, response loss and refresh
+        if: ${{ !cancelled() && steps.browser_tools.outcome == 'success' }}
+        run: node browser-tests/patient-create-retry.mjs
+      - name: Greek navigation under delayed network
+        if: ${{ !cancelled() && steps.browser_tools.outcome == 'success' }}
+        run: node browser-tests/patient-navigation-performance.mjs
+      - name: Account navigation and cross-account recovery
+        if: ${{ !cancelled() && steps.browser_tools.outcome == 'success' }}
+        run: node browser-tests/account-navigation-performance.mjs
+      - name: Shared summary snapshot and manual refresh
+        if: ${{ !cancelled() && steps.browser_tools.outcome == 'success' }}
+        run: node browser-tests/summary-read-performance.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: greek-backend-hardening-evidence
+          path: |
+            test-results/patient-create-retry/
+            test-results/patient-navigation-performance/
+            test-results/account-navigation-performance/
+            test-results/summary-read-performance/
+            test-results/performance/
+          retention-days: 7

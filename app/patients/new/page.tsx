@@ -8,7 +8,7 @@ import { ArrowLeft, ChevronRight, UserRound } from 'lucide-react';
 import {isClinicalId} from '@/lib/clinical/identity';
 import { getDemoTesterId } from '@/lib/demo-tester';
 
-import {emptyPatientForm,recoverPatientForm,persistPatientForm,clearPatientForm,possiblePatientMatches,patientIdentityHint,type PatientForm,type PatientIdentity} from '@/lib/patients/patient-entry';
+import {emptyPatientForm,recoverPatientForm,persistPatientForm,clearPatientForm,isPatientCreationRetry,preparePatientCreationRequest,possiblePatientMatches,patientIdentityHint,type PatientForm,type PatientIdentity} from '@/lib/patients/patient-entry';
 
 export default function NewPatient(){
  const t=useTranslations();
@@ -38,9 +38,12 @@ export default function NewPatient(){
  async function submit(confirmed=false){
   if(savingRef.current||!ready||lookupPending)return;
   if(!ownerRef.current||getDemoTesterId()!==ownerRef.current){setError('Ο λογαριασμός άλλαξε. Ανανεώστε τη σελίδα πριν συνεχίσετε.');return}
-  if(matches.length&&!confirmed){setReviewDuplicates(true);return}
+  let retrying=false;
+  try{retrying=isPatientCreationRetry(sessionStorage,ownerRef.current,formRef.current)}catch{setRecoveryError('Η ανάκτηση σε αυτή την καρτέλα δεν είναι διαθέσιμη.');return}
+  if(matches.length&&!confirmed&&!retrying){setReviewDuplicates(true);return}
   if(!firstName.trim()){setError(t('validation.firstNameRequired'));return} savingRef.current=true;setSaving(true);setError('');
-  try{const response=await fetch('/api/patients/demo/runtime',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'create_patient',tester:getDemoTesterId(),first_name:firstName,last_name:lastName,age,phone,landline,contact_phone:contactPhone,amka,address,email,chief_complaint:complaint})});const data=await response.json();if(!response.ok)throw new Error(data.error);if(!isClinicalId(data.patient?.id))throw new Error('Δεν επιβεβαιώθηκε η δημιουργία φακέλου. Το προσχέδιο διατηρήθηκε.');try{clearPatientForm(sessionStorage,ownerRef.current)}catch{};formRef.current={...emptyPatientForm};router.push(`/patients/demo/${data.patient.id}?new=1`)}catch(cause){setError(cause instanceof Error?cause.message:t('errors.patientCreate'))}finally{savingRef.current=false;setSaving(false)}
+  let acknowledged=false;
+  try{let requestId:string;try{requestId=preparePatientCreationRequest(sessionStorage,ownerRef.current,formRef.current)}catch{throw new Error('Το προσχέδιο δεν αποθηκεύτηκε σε αυτή την καρτέλα. Μην κλείσετε πριν δημιουργήσετε τον φάκελο.')}const response=await fetch('/api/patients/demo/runtime',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'create_patient',request_id:requestId,tester:ownerRef.current,first_name:firstName,last_name:lastName,age,phone,landline,contact_phone:contactPhone,amka,address,email,chief_complaint:complaint})});const data=await response.json();if(!response.ok)throw new Error(data.error);if(!isClinicalId(data.patient?.id))throw new Error('Δεν επιβεβαιώθηκε η δημιουργία φακέλου. Το προσχέδιο διατηρήθηκε.');acknowledged=true;try{clearPatientForm(sessionStorage,ownerRef.current)}catch{};formRef.current={...emptyPatientForm};router.push(`/patients/demo/${data.patient.id}?new=1`)}catch(cause){setError(cause instanceof Error?cause.message:t('errors.patientCreate'))}finally{if(!acknowledged){savingRef.current=false;setSaving(false)}}
  }
  return <main className="intake-page"><div className="intake-top"><Link href="/patients" className="back"><ArrowLeft size={17}/>  {t('navigation.patients')}</Link><span>{t('patients.newDemoPatient')}</span></div><section className="intake-wrap compact-intake">
   <div className="intake-heading"><div><span className="new-patient-chip">FICTIONAL TEST DATA</span><h1>{t('patients.createRecord')}</h1><p>{t('patients.newDescription')}</p></div></div>
@@ -57,3 +60,4 @@ export default function NewPatient(){
   <div className="intake-footer"><span>{t('patients.syntheticDataNotice')}</span><button className="save-intake" onClick={()=>void submit()} disabled={saving||!ready||lookupPending}>{saving?t('common.creating'):t('patients.createRecord')} <ChevronRight size={17}/></button></div>
  </section></main>
 }
+

@@ -49,13 +49,13 @@ function ScopedPriorCourseSection({patientId,beforeNavigate,onSettled,snapshot}:
   if(supplied?.status!=='ready')return undefined;
   return supplied.record?confirmedPriorCourse(supplied.record,patientId,tester):null;
  }
- async function load(restore=true){
+ async function load(restore=true,refreshSnapshot=false){
   loadAbort.current?.abort();const controller=new AbortController();loadAbort.current=controller;setLoading(true);setError('');
   try{
    const response=await fetch('/api/patients/demo/prior-course?'+new URLSearchParams({tester,patient_id:patientId}),{cache:'no-store',signal:controller.signal});
    const data=await response.json();if(!response.ok)throw new Error(data.error||'Δεν φορτώθηκε η προηγούμενη πορεία.');
    if(controller.signal.aborted||!alive.current)return;
-   const row=data.priorCourse?confirmedPriorCourse(data.priorCourse,patientId,tester):null;installRecord(row,restore,true);
+   const row=data.priorCourse?confirmedPriorCourse(data.priorCourse,patientId,tester):null;installRecord(row,restore,true);if(refreshSnapshot)onSettled?.(navigationWarning,true);
   }catch(cause){if(!controller.signal.aborted&&alive.current){setReady(false);setError(cause instanceof Error?cause.message:'Δεν φορτώθηκε η προηγούμενη πορεία.')}}
   finally{if(!controller.signal.aborted&&alive.current)setLoading(false)}
  }
@@ -85,7 +85,7 @@ function ScopedPriorCourseSection({patientId,beforeNavigate,onSettled,snapshot}:
  useEffect(()=>{if(open)textarea.current?.focus()},[open]);
  function change(patch:Partial<Draft>){setDraft(value=>({...value,...patch}));setSaved(false)}
  function cancel(){if(savingRef.current||voiceBusy)return;if((dirty||hasAudio)&&!window.confirm('Να απορριφθεί το μη αποθηκευμένο κείμενο;'))return;recorder.current?.cancel();audio.current=null;setHasAudio(false);setDraft(fromRecord(record));setOpen(false);setError('');setConflict(false);request.current=null;clearDraft();onSettled?.(navigationWarning)}
- async function reloadSaved(){if(pending&&!window.confirm('Να φορτωθεί η αποθηκευμένη έκδοση; Το μη αποθηκευμένο κείμενο θα απορριφθεί.'))return;clearDraft();setConflict(false);request.current=null;await load(false)}
+ async function reloadSaved(){if(pending&&!window.confirm('Να φορτωθεί η αποθηκευμένη έκδοση; Το μη αποθηκευμένο κείμενο θα απορριφθεί.'))return;clearDraft();setConflict(false);request.current=null;await load(false,true)}
  async function save(){
   if(savingRef.current||!ready||voiceBusy||hasAudio||conflict)return;
   const signature=JSON.stringify(draft);if(request.current?.signature!==signature)request.current={signature,id:crypto.randomUUID()};

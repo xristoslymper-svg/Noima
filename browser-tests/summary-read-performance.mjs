@@ -57,6 +57,7 @@ try{
  await page.getByRole('button',{name:'Επιστροφή στον ασθενή',exact:true}).click();
  await prior.getByRole('textbox',{name:'Κλινική πορεία',exact:true}).waitFor();assert.equal(await prior.getByRole('textbox',{name:'Κλινική πορεία',exact:true}).inputValue(),'Σημείωση που παραμένει ανοιχτή και δεν πρέπει να χαθεί.');
  await prior.getByRole('button',{name:'Φόρτωση αποθηκευμένης έκδοσης',exact:true}).click();await prior.getByText('Προηγούμενη πορεία για Μαρία: σταθερή παρακολούθηση.',{exact:true}).waitFor();
+ assert.equal(await page.locator('main').getAttribute('data-prior-settled'),'1','η ρητή φόρτωση ενημερώνει και τον ιδιοκτήτη του κοινού στιγμιότυπου');
  assert.equal(calls.filter(c=>c.path==='/api/patients/demo/prior-course'&&c.method==='GET').length,1,'μόνο η ρητή φόρτωση ζητά δεύτερη ανάγνωση');assert.equal(calls.length,2);assert.deepEqual(errors,[]);
  await page.screenshot({path:resolve(out,'greek-managed-summary.png'),fullPage:true});
  writeFileSync(resolve(out,'report.json'),JSON.stringify({locale:'el',duplicateApiRequests:calls.length-2,explicitGenerationRequests:1,explicitPriorReloads:1,delayedEndpointMs:3000,simulatedPassiveIntervalMs:61000,scenarios:['έτοιμη σύνοψη χωρίς δεύτερο αίτημα','focus και χρονόμετρο χωρίς διπλότυπα','ανανέωση φρέσκων απαντήσεων','ένα αίτημα χειροκίνητης σύνοψης κατά την ανανέωση φακέλου','απομόνωση αλλαγής ασθενή','προηγούμενη πορεία χωρίς αρχικό GET','διατήρηση ανοιχτού κειμένου σε νεότερο snapshot','ανάκτηση και ρητή φόρτωση αποθηκευμένης πορείας'],externalConnections:false},null,2));

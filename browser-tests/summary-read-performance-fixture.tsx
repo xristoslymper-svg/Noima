@@ -23,16 +23,16 @@ async function prepared(name='Μαρία',note='Εργάζεται ως εκπα
 }
 const initial=await prepared();
 function App(){
- const [bundle,setBundle]=useState(initial);
+ const [bundle,setBundle]=useState(initial),[priorSettled,setPriorSettled]=useState(0);
  const refresh=async()=>{const next=await prepared('Μαρία','Νεότερη πληροφορία από τον φάκελο.');setBundle(next);return next};
- return <LocaleProvider initialLocale="el" initialMessages={el}><main style={{maxWidth:1000,margin:'auto',padding:20}}>
+ return <LocaleProvider initialLocale="el" initialMessages={el}><main data-prior-settled={priorSettled} style={{maxWidth:1000,margin:'auto',padding:20}}>
   <p>Συνθετική δοκιμή απόδοσης · χωρίς σύνδεση στη βάση</p>
   <h1 data-testid="patient-name">{bundle.patient.first_name} {bundle.patient.last_name}</h1>
   <button onClick={()=>void refresh()}>Ενημέρωση φακέλου</button>
   <button onClick={()=>void prepared('Νίκος','Εργάζεται ως μηχανικός.').then(setBundle)}>Άλλος ασθενής</button>
   <button onClick={()=>void prepared('Μαρία','Νεότερη πληροφορία από τον φάκελο.').then(setBundle)}>Επιστροφή στον ασθενή</button>
   <PatientReportedHistory patientId={bundle.patient.id} snapshot={bundle.readPresentation} reload={refresh} compact/>
-  <PriorCourseSection patientId={bundle.patient.id} snapshot={bundle.readPresentation}/>
+  <PriorCourseSection patientId={bundle.patient.id} snapshot={bundle.readPresentation} onSettled={(_,refresh)=>{if(refresh)setPriorSettled(value=>value+1)}}/>
   <ClinicalSummary bundle={bundle} brief readOnly onSessions={()=>{}} onPsychometrics={()=>{}} onMedications={()=>{}} onHistory={()=>{}}/>
  </main></LocaleProvider>;
 }
